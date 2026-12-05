@@ -5,30 +5,42 @@ installed to /vendor for both ABIs. Built by build-mesa.sh:
 
 - Mesa source: the ROM checkout of external/mesa3d, unmodified,
   commit 875160ed32cc5bc32777fa04870a0a57ed38c987 (26.1.0-devel).
-- Toolchain: Android NDK 29.0.14206865, API 29, libc++ linked statically.
+- Android platform build (not the NDK stub): Mesa links the ROM's vendor
+  and LLNDK libraries and enables its gralloc4 backend, which reads the
+  DRM fourcc, modifier and plane layouts of each buffer from Exynos
+  gralloc4 metadata (IMapper 4.0). This is what lets the GPU import YUV
+  buffers (camera, video, the codec2 filter plugin).
+- Toolchain: Android NDK 29.0.14206865 for bionic and C (API 34). C++ uses the
+  platform libc++ headers of the ROM's vendor clang (r596125) and links
+  the ROM's libc++.so, matching libgralloctypes and libhidlbase.
 - libdrm 2.4.124 linked statically.
 - Host tools mesa_clc, vtn_bindgen2 and panfrost_compile built natively
   from the same Mesa commit (LLVM 21).
-- Options: platforms=android, platform-sdk-version=34, android-stub,
+- Options: platforms=android, platform-sdk-version=34,
   gallium-drivers=panfrost, vulkan-drivers=panfrost, no LLVM, release,
   debug info stripped (llvm-strip --strip-unneeded).
 
-Runtime dependencies: libcutils, libhardware, libz (vendor) and liblog,
-libsync, libnativewindow (LLNDK).
+Runtime dependencies: libc++, libcutils, libhardware, libz, libutils,
+libhidlbase, libgralloctypes and android.hardware.graphics.mapper@4.0
+(vendor), liblog, libsync and libnativewindow (LLNDK). These are the same
+libraries the Mali libGLES_mali.so used.
 
 PanVK refuses Bifrost (v6/v7) unless
 debug.mesa.pan.i.want.a.broken.vulkan.driver=1 is set, and then reports
 Vulkan 1.0; the device tree therefore advertises no Vulkan feature.
 
+Rebuild after the ROM's vendor libraries change ABI (build-mesa.sh links
+against out/target/product/<device>).
+
 SHA-256:
 
-    00ee2ef260e6b288432203bc241e6a4462563f862928b0748cacf4dba91f690d  lib/libEGL_mesa.so
-    e1d079596be70d48e8312b889755a2155a162039dcb3c4b494d21b07fb0ba94a  lib/libgallium_dri.so
-    5a449fe23bd82dcd5c851f9976fcaea44720e49b8ba4271630a8d08c23a8c7ac  lib/libGLESv1_CM_mesa.so
-    9e52d729c4c20be6d1303ecb776ef40f6e478517a19be98ab90c26fe58aa02ca  lib/libGLESv2_mesa.so
-    b6cdebc4dcb711b99b1342cdaed9e943eaac06e2e9e15f8834635a6021f0a745  lib/libvulkan_panfrost.so
-    ed76eb5f0df58da38b413f1a0a9d1b2ff82f975d93cf762bdae56250b1f20b4c  lib64/libEGL_mesa.so
-    63961ac41f27d73b07f882612fcf8deca2684ef239508257834fd11b1a2e267b  lib64/libgallium_dri.so
-    784d1d5cb840117bd7eca73bf3ceaaa682104a2b1ec1f3c7a4e2111f6d24ef87  lib64/libGLESv1_CM_mesa.so
-    d48a4d4f6570536a7826260cfaa0df6706ad3b9cee86dc98d6a8127208540a75  lib64/libGLESv2_mesa.so
-    91ac0644df1ab7f09df63691a5b6fbc7c7f293da279304249addfd0c20e2deaf  lib64/libvulkan_panfrost.so
+    af774c81b300c312c30b471267912334dba2ae212ef06466c0b5ee515ce71cd0  lib/libEGL_mesa.so
+    a1d1cf4d9b776929d3298e862e6ce4e29e712c7da1950ff5916a101af563ff19  lib/libGLESv1_CM_mesa.so
+    38e10ed0b10480342e1bedb34f946da65773f00e950f212a70cc556c98557274  lib/libGLESv2_mesa.so
+    b668147d395f8b082e5435ef564cb4996f95dc0767965fac71199a786faaa176  lib/libgallium_dri.so
+    d9aaf357f1d19f75a8f594a8c530475b7cd66b4dffb557e524ace761ffb97445  lib/libvulkan_panfrost.so
+    a79c9808b964abbbbf31a7272dbc30f99e8bc4f6b7075aaff9c750b5f81b3bc0  lib64/libEGL_mesa.so
+    0fd786f40c901d1425447509ad49965f7d94ccebb5488842585a47227c2afc85  lib64/libGLESv1_CM_mesa.so
+    fb4b1a1b1bee74c9572a76885b761281667451693c67922e3026f6d035ee2c2f  lib64/libGLESv2_mesa.so
+    089a1c6dd1a098ab04987e85bc1b2fe0740f30da962f382eb0d436db9425b7db  lib64/libgallium_dri.so
+    c285ac1e0beb6d9a08ad7f47b452c653155eb89309dae9b99c49116d8b255415  lib64/libvulkan_panfrost.so

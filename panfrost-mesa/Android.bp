@@ -1,5 +1,6 @@
-// Mesa Panfrost for Exynos9820 (Mali-G76), cross-built with the NDK by
-// build-mesa.sh from the ROM's unmodified external/mesa3d. See README.md.
+// Mesa Panfrost for Exynos9820 (Mali-G76), cross-built by build-mesa.sh
+// from the ROM's unmodified external/mesa3d against the ROM's own vendor
+// libraries. See README.md.
 
 cc_prebuilt_library_shared {
     name: "libgallium_dri",
@@ -17,7 +18,7 @@ cc_prebuilt_library_shared {
             srcs: ["lib64/libgallium_dri.so"],
         },
     },
-    shared_libs: ["libcutils", "liblog", "libsync", "libz", "libc", "libm", "libdl"],
+    shared_libs: ["libcutils", "liblog", "libsync", "libz", "libc++", "libc", "libm", "libdl"],
 }
 
 cc_prebuilt_library_shared {
@@ -37,7 +38,7 @@ cc_prebuilt_library_shared {
             srcs: ["lib64/libEGL_mesa.so"],
         },
     },
-    shared_libs: ["libgallium_dri", "libcutils", "libhardware", "liblog", "libnativewindow", "libsync", "libc", "libm", "libdl"],
+    shared_libs: ["libgallium_dri", "libcutils", "libhardware", "liblog", "libnativewindow", "libsync", "android.hardware.graphics.mapper@4.0", "libgralloctypes", "libhidlbase", "libutils", "libc++", "libc", "libm", "libdl"],
 }
 
 cc_prebuilt_library_shared {
@@ -98,5 +99,5 @@ cc_prebuilt_library_shared {
             srcs: ["lib64/libvulkan_panfrost.so"],
         },
     },
-    shared_libs: ["libcutils", "libhardware", "liblog", "libnativewindow", "libsync", "libz", "libc", "libm", "libdl"],
+    shared_libs: ["libcutils", "libhardware", "liblog", "libnativewindow", "libsync", "libz", "android.hardware.graphics.mapper@4.0", "libgralloctypes", "libhidlbase", "libutils", "libc++", "libc", "libm", "libdl"],
 }

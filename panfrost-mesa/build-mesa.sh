@@ -1,51 +1,109 @@
 #!/bin/bash
 # Cross-build Mesa Panfrost (EGL/GLES + Vulkan) for Android, both ABIs.
+#
+# Non-stub Android build: Mesa links the ROM's own vendor/LLNDK libraries
+# and enables its gralloc4 (IMapper 4.0) backend, so it reads fourcc,
+# modifier and plane layouts from Exynos gralloc4 metadata (needed for YUV).
+# C++ is compiled against the platform libc++ headers of the ROM's vendor
+# clang and linked to the ROM's libc++.so, matching the HIDL/libgralloctypes
+# ABI. C code, bionic and the driver use the NDK r29 toolchain.
+#
 # Reuses the NDK, Python env and native Mesa host tools of the earlier
 # Rusticl attempt; the Mesa source is the ROM's external/mesa3d (unmodified).
 set -euo pipefail
 
 TOP=$HOME/panfrost-mesa
+ROM=$HOME/infinity
+PRODUCT=${PRODUCT:-beyond2lte}
 OLD=$HOME/panfrost-rusticl-provider-build.qjLdUn/work
 NDK=$HOME/panfrost-rusticl-deps.I5y7uc/dependencies/ndk/android-ndk-r29
 TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
-MESA=$HOME/infinity/external/mesa3d
+LIBCXX=$ROM/prebuilts/clang/host/linux-x86/clang-r596125
+MESA=$ROM/external/mesa3d
 DRM=$OLD/sources/libdrm
-API=29
+OUT=$ROM/out/target/product/$PRODUCT
+GEN=$ROM/out/soong/.intermediates
+API=34
 SDK=${SDK:-34}
 
 export PATH=$OLD/python-env/bin:$OLD/native-mesa-build/src/compiler/clc:$OLD/native-mesa-build/src/panfrost/clc:$OLD/native-mesa-build/src/compiler/spirv:$PATH
 mkdir -p "$TOP"
 cd "$TOP"
 
-cross() { # abi triple cpu_family cpu
-	cat > "cross-$1.ini" <<EOF
+# Write a pkg-config file: name version cflags libs
+pc() {
+	cat > "$PCDIR/$1.pc" <<EOF
+Name: $1
+Description: ROM library $1
+Version: $2
+Cflags: $3
+Libs: $4
+EOF
+}
+
+setup_abi() { # abi triple cpu_family cpu libdir libcxx-arch
+	local abi=$1 triple=$2 fam=$3 cpu=$4 lib=$5 cxx=$6
+	local L="-L$OUT/vendor/$lib -L$OUT/system/$lib"
+	PCDIR=$TOP/pc-$abi
+	rm -rf "$PCDIR"
+	mkdir -p "$PCDIR"
+	local I="-I$ROM"
+	pc cutils 0 "$I/system/core/libcutils/include $I/system/core/libutils/include $I/system/core/libsystem/include $I/system/logging/liblog/include" "$L -lcutils"
+	pc hardware 0 "$I/hardware/libhardware/include $I/system/core/libsystem/include $I/system/core/libcutils/include" "$L -lhardware"
+	pc log 0 "$I/system/logging/liblog/include" "$L -llog"
+	pc android-hwvulkan-headers 0 "$I/frameworks/native/vulkan/include $I/system/core/libsystem/include" ""
+	pc sync 0 "$I/system/core/libsync/include" "$L -lsync"
+	pc nativewindow 0 "$I/frameworks/native/libs/nativewindow/include $I/frameworks/native/libs/nativebase/include $I/frameworks/native/libs/arect/include $I/system/core/libsystem/include" "$L -lnativewindow"
+	local G="$GEN/hardware/interfaces/graphics"
+	local H="$GEN/system/libhidl/transport"
+	pc android.hardware.graphics.mapper 4.0 "$I/system/core/libutils/include $I/system/core/libutils/binder/include $I/system/libbase/include $I/external/fmtlib/include $I/system/libhidl/base/include $I/system/libhidl/transport/include $I/system/libfmq/base $I/system/libhwbinder/include -I$H/manager/1.0/android.hidl.manager@1.0_genc++_headers/gen -I$H/manager/1.1/android.hidl.manager@1.1_genc++_headers/gen -I$H/manager/1.2/android.hidl.manager@1.2_genc++_headers/gen -I$H/base/1.0/android.hidl.base@1.0_genc++_headers/gen $I/frameworks/native/libs/gralloc/types/include -I$G/common/1.0/android.hardware.graphics.common@1.0_genc++_headers/gen -I$G/common/1.1/android.hardware.graphics.common@1.1_genc++_headers/gen -I$G/common/1.2/android.hardware.graphics.common@1.2_genc++_headers/gen -I$G/mapper/4.0/android.hardware.graphics.mapper@4.0_genc++_headers/gen $I/frameworks/native/libs/binder/ndk/include_cpp $I/frameworks/native/libs/binder/ndk/include_ndk $I/frameworks/native/libs/binder/ndk/include_platform -I$GEN/hardware/interfaces/common/aidl/android.hardware.common-V2-ndk-source/gen/include -I$G/common/aidl/android.hardware.graphics.common-V7-ndk-source/gen/include $I/system/core/libsystem/include" "$L -landroid.hardware.graphics.mapper@4.0 -lgralloctypes -lhidlbase -lutils -lbase -lbinder_ndk"
+	cp "$TOP/prefix-$abi/lib/pkgconfig/libdrm.pc" "$PCDIR/"
+
+	local X=$LIBCXX/android_libc++/platform/$cxx/include/c++/v1
+	cat > "cross-$abi.ini" <<EOF
 [binaries]
-c = '$TC/$2$API-clang'
-cpp = '$TC/$2$API-clang++'
+c = '$TC/$triple$API-clang'
+cpp = '$TC/$triple$API-clang++'
 ar = '$TC/llvm-ar'
 strip = '$TC/llvm-strip'
 pkg-config = '/usr/bin/pkg-config'
 
 [properties]
 needs_exe_wrapper = true
-pkg_config_libdir = ['$TOP/prefix-$1/lib/pkgconfig']
+pkg_config_libdir = ['$PCDIR']
 
 [built-in options]
-cpp_link_args = ['-static-libstdc++']
+cpp_args = ['-nostdinc++', '-isystem', '$X', '-isystem', '$LIBCXX/include/c++/v1']
+c_link_args = ['-Wl,--allow-shlib-undefined', '-Wl,-rpath-link,$OUT/vendor/$lib', '-Wl,-rpath-link,$OUT/system/$lib']
+cpp_link_args = ['-nostdlib++', '-L$OUT/vendor/$lib', '-lc++', '-Wl,--allow-shlib-undefined', '-Wl,-rpath-link,$OUT/vendor/$lib', '-Wl,-rpath-link,$OUT/system/$lib']
 
+[host_machine]
+system = 'android'
+cpu_family = '$fam'
+cpu = '$cpu'
+endian = 'little'
+EOF
+}
+
+build_drm() {
+	local abi=$1
+	echo "=== libdrm $abi"
+	rm -rf "drm-$abi" "prefix-$abi"
+	cat > "cross-drm-$abi.ini" <<EOF
+[binaries]
+c = '$TC/$2$API-clang'
+ar = '$TC/llvm-ar'
+strip = '$TC/llvm-strip'
+pkg-config = '/usr/bin/pkg-config'
+[properties]
+needs_exe_wrapper = true
 [host_machine]
 system = 'android'
 cpu_family = '$3'
 cpu = '$4'
 endian = 'little'
 EOF
-}
-
-build_abi() {
-	local abi=$1
-	echo "=== libdrm $abi"
-	rm -rf "drm-$abi" "prefix-$abi"
-	meson setup "drm-$abi" "$DRM" --cross-file "cross-$abi.ini" \
+	meson setup "drm-$abi" "$DRM" --cross-file "cross-drm-$abi.ini" \
 		--prefix "$TOP/prefix-$abi" --libdir lib -Ddefault_library=static \
 		-Dintel=disabled -Dradeon=disabled -Damdgpu=disabled \
 		-Dnouveau=disabled -Dvmwgfx=disabled -Dfreedreno=disabled \
@@ -53,14 +111,17 @@ build_abi() {
 		-Domap=disabled -Dtegra=disabled -Dcairo-tests=disabled \
 		-Dvalgrind=disabled -Dman-pages=disabled -Dtests=false
 	ninja -C "drm-$abi" install
+}
 
+build_mesa() {
+	local abi=$1
 	echo "=== mesa $abi"
 	rm -rf "mesa-$abi" "out-$abi"
 	meson setup "mesa-$abi" "$MESA" --cross-file "cross-$abi.ini" \
 		--prefix "$TOP/out-$abi" --libdir lib --buildtype release \
 		-Db_ndebug=true \
 		-Dplatforms=android -Dplatform-sdk-version=$SDK \
-		-Dandroid-stub=true -Dandroid-libbacktrace=disabled \
+		-Dandroid-stub=false -Dandroid-libbacktrace=disabled \
 		-Dandroid-libperfetto=disabled -Dandroid-strict=false \
 		-Dgallium-drivers=panfrost -Dvulkan-drivers=panfrost \
 		-Dgallium-rusticl=false -Dgallium-va=disabled \
@@ -72,10 +133,25 @@ build_abi() {
 		-Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled \
 		-Dbuild-tests=false -Dperfetto=false -Dvulkan-layers=[] \
 		-Dtools=[] -Dvideo-codecs=[]
+	grep -q "u_gralloc_imapper4_api" "mesa-$abi/build.ninja" || {
+		echo "ERROR: Mesa did not enable the gralloc4 (IMapper 4.0) backend"
+		exit 1
+	}
 	ninja -C "mesa-$abi" install
+	mkdir -p "stripped-$abi"
+	rm -f "stripped-$abi"/*.so
+	for f in "out-$abi"/lib/*.so; do
+		"$TC/llvm-strip" --strip-unneeded -o "stripped-$abi/$(basename "$f")" "$f"
+	done
 }
 
-cross arm64 aarch64-linux-android aarch64 aarch64
-cross arm armv7a-linux-androideabi arm armv7
-for abi in ${ABIS:-arm64 arm}; do build_abi "$abi"; done
+for abi in ${ABIS:-arm64 arm}; do
+	case $abi in
+	arm64) set -- aarch64-linux-android aarch64 aarch64 lib64 aarch64 ;;
+	arm) set -- armv7a-linux-androideabi arm armv7 lib arm ;;
+	esac
+	build_drm "$abi" "$1" "$2" "$3"
+	setup_abi "$abi" "$1" "$2" "$3" "$4" "$5"
+	build_mesa "$abi"
+done
 echo BUILD-OK
