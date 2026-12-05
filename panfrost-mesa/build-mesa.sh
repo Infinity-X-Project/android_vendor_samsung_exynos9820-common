@@ -43,7 +43,21 @@ EOF
 
 setup_abi() { # abi triple cpu_family cpu libdir libcxx-arch
 	local abi=$1 triple=$2 fam=$3 cpu=$4 lib=$5 cxx=$6
-	local L="-L$OUT/vendor/$lib -L$OUT/system/$lib"
+	# Link the LLNDK libraries against the ROM's vendor stubs, as Soong
+	# does for vendor modules: references stay unversioned (the stubs have
+	# no version script), Soong's ELF check accepts them, and only symbols
+	# exported to vendor code can be used.
+	local LL=$TOP/llndk-$abi
+	rm -rf "$LL"
+	mkdir -p "$LL"
+	local m
+	for m in system/logging/liblog/liblog frameworks/native/libs/nativewindow/libnativewindow system/core/libsync/libsync; do
+		local stub
+		stub=$(ls "$GEN/$m"/android_vendor_${abi}_*_shared/$(basename "$m").so 2>/dev/null | head -1)
+		[ -n "$stub" ] || { echo "ERROR: no vendor stub for $m ($abi); build the ROM once first"; exit 1; }
+		ln -s "$stub" "$LL/"
+	done
+	local L="-L$LL -L$OUT/vendor/$lib -L$OUT/system/$lib"
 	PCDIR=$TOP/pc-$abi
 	rm -rf "$PCDIR"
 	mkdir -p "$PCDIR"
@@ -74,8 +88,8 @@ pkg_config_libdir = ['$PCDIR']
 
 [built-in options]
 cpp_args = ['-nostdinc++', '-isystem', '$X', '-isystem', '$LIBCXX/include/c++/v1']
-c_link_args = ['-Wl,--allow-shlib-undefined', '-Wl,-rpath-link,$OUT/vendor/$lib', '-Wl,-rpath-link,$OUT/system/$lib']
-cpp_link_args = ['-nostdlib++', '-L$OUT/vendor/$lib', '-lc++', '-Wl,--allow-shlib-undefined', '-Wl,-rpath-link,$OUT/vendor/$lib', '-Wl,-rpath-link,$OUT/system/$lib']
+c_link_args = ['-L$LL', '-Wl,--allow-shlib-undefined', '-Wl,-rpath-link,$OUT/vendor/$lib', '-Wl,-rpath-link,$OUT/system/$lib']
+cpp_link_args = ['-nostdlib++', '-L$LL', '-L$OUT/vendor/$lib', '-lc++', '-Wl,--allow-shlib-undefined', '-Wl,-rpath-link,$OUT/vendor/$lib', '-Wl,-rpath-link,$OUT/system/$lib']
 
 [host_machine]
 system = 'android'
@@ -140,6 +154,19 @@ build_mesa() {
 	ninja -C "mesa-$abi" install
 	mkdir -p "stripped-$abi"
 	rm -f "stripped-$abi"/*.so
+	# Every versioned LLNDK reference must name a version the vendor stub
+	# defines (Soong's check_elf_file rejects the rest).
+	local defined used v
+	defined=$(for s in "$TOP/llndk-$abi"/*.so; do "$TC/llvm-readelf" -V "$(readlink -f "$s")"; done |
+		sed -n 's/.*Name: \(LIB[A-Z_0-9]*\).*/\1/p' | sort -u)
+	used=$("$TC/llvm-readelf" --dyn-syms "out-$abi"/lib/*.so |
+		sed -n 's/.* UND .*@\(LIB\(LOG\|SYNC\|NATIVEWINDOW\)[A-Z_0-9]*\)$/\1/p' | sort -u)
+	for v in $used; do
+		grep -qx "$v" <<<"$defined" || {
+			echo "ERROR: $abi references $v, which no vendor stub defines"
+			exit 1
+		}
+	done
 	for f in "out-$abi"/lib/*.so; do
 		"$TC/llvm-strip" --strip-unneeded -o "stripped-$abi/$(basename "$f")" "$f"
 	done

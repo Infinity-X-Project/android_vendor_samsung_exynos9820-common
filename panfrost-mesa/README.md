@@ -13,6 +13,8 @@ installed to /vendor for both ABIs. Built by build-mesa.sh:
 - Toolchain: Android NDK 29.0.14206865 for bionic and C (API 34). C++ uses the
   platform libc++ headers of the ROM's vendor clang (r596125) and links
   the ROM's libc++.so, matching libgralloctypes and libhidlbase.
+  liblog, libnativewindow and libsync are linked against the ROM.s
+  vendor (LLNDK) stubs, as Soong links vendor modules.
 - libdrm 2.4.124 linked statically.
 - Host tools mesa_clc, vtn_bindgen2 and panfrost_compile built natively
   from the same Mesa commit (LLVM 21).
@@ -34,13 +36,13 @@ against out/target/product/<device>).
 
 SHA-256:
 
-    af774c81b300c312c30b471267912334dba2ae212ef06466c0b5ee515ce71cd0  lib/libEGL_mesa.so
-    a1d1cf4d9b776929d3298e862e6ce4e29e712c7da1950ff5916a101af563ff19  lib/libGLESv1_CM_mesa.so
-    38e10ed0b10480342e1bedb34f946da65773f00e950f212a70cc556c98557274  lib/libGLESv2_mesa.so
-    b668147d395f8b082e5435ef564cb4996f95dc0767965fac71199a786faaa176  lib/libgallium_dri.so
-    d9aaf357f1d19f75a8f594a8c530475b7cd66b4dffb557e524ace761ffb97445  lib/libvulkan_panfrost.so
-    a79c9808b964abbbbf31a7272dbc30f99e8bc4f6b7075aaff9c750b5f81b3bc0  lib64/libEGL_mesa.so
-    0fd786f40c901d1425447509ad49965f7d94ccebb5488842585a47227c2afc85  lib64/libGLESv1_CM_mesa.so
-    fb4b1a1b1bee74c9572a76885b761281667451693c67922e3026f6d035ee2c2f  lib64/libGLESv2_mesa.so
-    089a1c6dd1a098ab04987e85bc1b2fe0740f30da962f382eb0d436db9425b7db  lib64/libgallium_dri.so
-    c285ac1e0beb6d9a08ad7f47b452c653155eb89309dae9b99c49116d8b255415  lib64/libvulkan_panfrost.so
+    7e017e363d495fe95b9c14a4ae5d2a27464a7538915b9efb0dbca43fdcdbc3d5  lib/libEGL_mesa.so
+    51bcd7c129a945100c35a4592e76c44d1fd2caaf75cf98d94189ddff8776f95b  lib/libGLESv1_CM_mesa.so
+    deb85059a9303dbd2e6f39bc4e6aec703d0bac9324fbb7e3224eb4235c6c9237  lib/libGLESv2_mesa.so
+    a2c95a8bcf7352f067dd7952b110b683c509129ce5b33cbfd66fd67da687ecf4  lib/libgallium_dri.so
+    db83effafe90d6aea76ba89d2f1fbe178aa18c255726b3ed37d8d2097756bf4a  lib/libvulkan_panfrost.so
+    2d9b3cabe0e702dd4a052f4af6319f255c2b34b475e58905a36ac2fc84cbe203  lib64/libEGL_mesa.so
+    c1a33e7d65dbca54a78f3aed4df5856599b5033a03ce614f9b085cf4a4aeb55e  lib64/libGLESv1_CM_mesa.so
+    3fd4973ed2eab46be4e1764c42b24f61733c2f81e78c4a50694715dbb66e7d4a  lib64/libGLESv2_mesa.so
+    39173d2785aa721e39885fca68a8a365f2e0a9d581fc5e803f8dafd1385466b6  lib64/libgallium_dri.so
+    71b1bace43273cefe1df5bbe394bcd58efeff5dd6d6ce9cc95c611b7c7c548d0  lib64/libvulkan_panfrost.so
