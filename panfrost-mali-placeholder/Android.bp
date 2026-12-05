@@ -1,0 +1,16 @@
+// Build-graph placeholder for the removed Mali GLES library.
+//
+// The S10 5G and Note 10 vendor trees ship libiu456_datapath_processor
+// (the ToF depth-camera pipeline), which links libGLES_mali for the Mali
+// OpenCL entry points. Soong resolves every Android.bp in the tree, so
+// without a module of this name no product builds on this branch.
+//
+// It is never installed. Those boards are not brought up on Panfrost
+// yet; their ToF library will not load until the OpenCL bridge
+// (Rusticl, hardware/samsung_slsi-linaro/graphics/tools/
+// panfrost-mali-compat) replaces this module in their bring-up.
+cc_library_shared {
+    name: "libGLES_mali",
+    vendor: true,
+    installable: false,
+}
