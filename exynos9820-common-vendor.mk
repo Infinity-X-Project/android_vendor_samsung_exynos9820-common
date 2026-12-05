@@ -76,8 +76,6 @@ PRODUCT_COPY_FILES += \
     vendor/samsung/exynos9820-common/proprietary/vendor/tee/tui/resolution_common/ID00000100:$(TARGET_COPY_OUT_VENDOR)/tee/tui/resolution_common/ID00000100
 
 PRODUCT_PACKAGES += \
-    libGLES_mali \
-    vulkan.mali \
     libsecnativefeature \
     libsemnativecarrierfeature \
     libteecl \
@@ -127,10 +125,3 @@ PRODUCT_PACKAGES += \
     tzdaemon \
     tzts_daemon
 
-PRODUCT_PACKAGES += \
-    vendor_lib_libOpenCL_so \
-    vendor_lib_libOpenCL_so_1 \
-    vendor_lib_libOpenCL_so_1_1 \
-    vendor_lib64_libOpenCL_so \
-    vendor_lib64_libOpenCL_so_1 \
-    vendor_lib64_libOpenCL_so_1_1

@@ -1,0 +1,102 @@
+// Mesa Panfrost for Exynos9820 (Mali-G76), cross-built with the NDK by
+// build-mesa.sh from the ROM's unmodified external/mesa3d. See README.md.
+
+cc_prebuilt_library_shared {
+    name: "libgallium_dri",
+    owner: "mesa",
+    vendor: true,
+    compile_multilib: "both",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["lib/libgallium_dri.so"],
+        },
+        android_arm64: {
+            srcs: ["lib64/libgallium_dri.so"],
+        },
+    },
+    shared_libs: ["libcutils", "liblog", "libsync", "libz", "libc", "libm", "libdl"],
+}
+
+cc_prebuilt_library_shared {
+    name: "libEGL_mesa",
+    owner: "mesa",
+    vendor: true,
+    compile_multilib: "both",
+    relative_install_path: "egl",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["lib/libEGL_mesa.so"],
+        },
+        android_arm64: {
+            srcs: ["lib64/libEGL_mesa.so"],
+        },
+    },
+    shared_libs: ["libgallium_dri", "libcutils", "libhardware", "liblog", "libnativewindow", "libsync", "libc", "libm", "libdl"],
+}
+
+cc_prebuilt_library_shared {
+    name: "libGLESv1_CM_mesa",
+    owner: "mesa",
+    vendor: true,
+    compile_multilib: "both",
+    relative_install_path: "egl",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["lib/libGLESv1_CM_mesa.so"],
+        },
+        android_arm64: {
+            srcs: ["lib64/libGLESv1_CM_mesa.so"],
+        },
+    },
+    shared_libs: ["libgallium_dri", "libc", "libm", "libdl"],
+}
+
+cc_prebuilt_library_shared {
+    name: "libGLESv2_mesa",
+    owner: "mesa",
+    vendor: true,
+    compile_multilib: "both",
+    relative_install_path: "egl",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["lib/libGLESv2_mesa.so"],
+        },
+        android_arm64: {
+            srcs: ["lib64/libGLESv2_mesa.so"],
+        },
+    },
+    shared_libs: ["libgallium_dri", "libc", "libm", "libdl"],
+}
+
+cc_prebuilt_library_shared {
+    name: "vulkan.panfrost",
+    owner: "mesa",
+    vendor: true,
+    compile_multilib: "both",
+    relative_install_path: "hw",
+    check_elf_files: false,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["lib/libvulkan_panfrost.so"],
+        },
+        android_arm64: {
+            srcs: ["lib64/libvulkan_panfrost.so"],
+        },
+    },
+    shared_libs: ["libcutils", "libhardware", "liblog", "libnativewindow", "libsync", "libz", "libc", "libm", "libdl"],
+}
