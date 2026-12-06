@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Mesa Rusticl (Panfrost) OpenCL runtime for the ToF depth camera, with the
+// Khronos ICD loader. Built with the Android NDK (API 29); hashes are pinned
+// in device/samsung/exynos9820-common/panfrost-rusticl/runtime-lock.json
+// (check with stage-runtime.py verify lib64). Everything installs into the
+// private /vendor/lib64/panfrost-rusticl directory: these SONAMEs (libc++_shared,
+// libLLVM, libdrm, libOpenCL) must not shadow the platform copies. Nothing
+// here is installed unless a module requires it (libGLES_mali, the ToF bridge).
+
+cc_prebuilt_library_shared {
+    name: "panfrost_rusticl_cxx",
+    stem: "libc++_shared",
+    vendor: true,
+    compile_multilib: "64",
+    relative_install_path: "panfrost-rusticl",
+    srcs: ["lib64/libc++_shared.so"],
+    system_shared_libs: ["libc", "libm", "libdl"],
+    stl: "none",
+    strip: {
+        none: true,
+    },
+    check_elf_files: true,
+}
+
+cc_prebuilt_library_shared {
+    name: "panfrost_rusticl_llvm",
+    stem: "libLLVM",
+    vendor: true,
+    compile_multilib: "64",
+    relative_install_path: "panfrost-rusticl",
+    srcs: ["lib64/libLLVM.so"],
+    shared_libs: [
+        "panfrost_rusticl_cxx",
+    ],
+    system_shared_libs: ["libc", "libm", "libdl"],
+    stl: "none",
+    strip: {
+        none: true,
+    },
+    check_elf_files: true,
+}
+
+cc_prebuilt_library_shared {
+    name: "panfrost_rusticl_spirv",
+    stem: "libLLVMSPIRVLib",
+    vendor: true,
+    compile_multilib: "64",
+    relative_install_path: "panfrost-rusticl",
+    srcs: ["lib64/libLLVMSPIRVLib.so"],
+    shared_libs: [
+        "panfrost_rusticl_llvm",
+        "panfrost_rusticl_cxx",
+    ],
+    system_shared_libs: ["libc", "libm", "libdl"],
+    stl: "none",
+    strip: {
+        none: true,
+    },
+    check_elf_files: true,
+}
+
+cc_prebuilt_library_shared {
+    name: "panfrost_rusticl_clang",
+    stem: "libclang-cpp",
+    vendor: true,
+    compile_multilib: "64",
+    relative_install_path: "panfrost-rusticl",
+    srcs: ["lib64/libclang-cpp.so"],
+    shared_libs: [
+        "panfrost_rusticl_llvm",
+        "panfrost_rusticl_cxx",
+    ],
+    system_shared_libs: ["libc", "libm", "libdl"],
+    stl: "none",
+    strip: {
+        none: true,
+    },
+    check_elf_files: true,
+}
+
+cc_prebuilt_library_shared {
+    name: "panfrost_rusticl_drm",
+    stem: "libdrm",
+    vendor: true,
+    compile_multilib: "64",
+    relative_install_path: "panfrost-rusticl",
+    srcs: ["lib64/libdrm.so"],
+    system_shared_libs: ["libc", "libm", "libdl"],
+    stl: "none",
+    strip: {
+        none: true,
+    },
+    check_elf_files: true,
+}
+
+cc_prebuilt_library_shared {
+    name: "panfrost_rusticl_loader",
+    stem: "libOpenCL",
+    vendor: true,
+    compile_multilib: "64",
+    relative_install_path: "panfrost-rusticl",
+    srcs: ["lib64/libOpenCL.so"],
+    system_shared_libs: ["libc", "libm", "libdl"],
+    stl: "none",
+    strip: {
+        none: true,
+    },
+    check_elf_files: true,
+}
+
+cc_prebuilt_library_shared {
+    name: "panfrost_rusticl_provider",
+    stem: "libRusticlOpenCL",
+    vendor: true,
+    compile_multilib: "64",
+    relative_install_path: "panfrost-rusticl",
+    srcs: ["lib64/libRusticlOpenCL.so"],
+    shared_libs: [
+        "panfrost_rusticl_cxx",
+        "libcutils",
+        "libsync",
+        "liblog",
+        "libz",
+        "panfrost_rusticl_drm",
+        "panfrost_rusticl_llvm",
+        "panfrost_rusticl_clang",
+        "panfrost_rusticl_spirv",
+    ],
+    system_shared_libs: ["libc", "libm", "libdl"],
+    stl: "none",
+    strip: {
+        none: true,
+    },
+    check_elf_files: true,
+}
+
+prebuilt_etc {
+    name: "panfrost_rusticl_icd",
+    vendor: true,
+    src: "rusticl.icd",
+    filename: "rusticl.icd",
+    sub_dir: "panfrost-rusticl/icd",
+}

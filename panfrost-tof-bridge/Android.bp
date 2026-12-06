@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// OpenCL bridge for the ToF depth-camera pipeline (beyondx, d2s, d2x).
+//
+// libiu456_datapath_processor links libGLES_mali for the Mali OpenCL entry
+// points. The Panfrost branch ships no Mali library, so this module takes
+// that SONAME and exports only the OpenCL functions the blob imports
+// (exports.map), forwarding each one unchanged to Mesa Rusticl on Panfrost
+// through the Khronos ICD loader packaged in panfrost-rusticl/. It is not an
+// EGL/GLES driver and lives outside /vendor/lib64/egl, so the EGL loader
+// never sees it. Only installed where the ToF blob is (as its dependency).
+cc_library_shared {
+    name: "libGLES_mali",
+    vendor: true,
+    compile_multilib: "64",
+    srcs: [":panfrost_tof_bridge_srcs"],
+    version_script: ":panfrost_tof_bridge_exports",
+    include_dirs: ["external/mesa3d/include"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-DTOF_LOADER_PATH=\"/vendor/lib64/panfrost-rusticl/libOpenCL.so\"",
+        "-DTOF_RUNTIME_DIR=\"/vendor/lib64/panfrost-rusticl\"",
+    ],
+    shared_libs: ["libdl"],
+    required: [
+        "panfrost_rusticl_cxx",
+        "panfrost_rusticl_llvm",
+        "panfrost_rusticl_spirv",
+        "panfrost_rusticl_clang",
+        "panfrost_rusticl_drm",
+        "panfrost_rusticl_loader",
+        "panfrost_rusticl_provider",
+        "panfrost_rusticl_icd",
+    ],
+}
