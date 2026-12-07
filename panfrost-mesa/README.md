@@ -13,7 +13,7 @@ installed to /vendor for both ABIs. Built by build-mesa.sh:
 - Toolchain: Android NDK 29.0.14206865 for bionic and C (API 34). C++ uses the
   platform libc++ headers of the ROM's vendor clang (r596125) and links
   the ROM's libc++.so, matching libgralloctypes and libhidlbase.
-  liblog, libnativewindow and libsync are linked against the ROM.s
+  liblog, libnativewindow and libsync are linked against the ROM's
   vendor (LLNDK) stubs, as Soong links vendor modules.
 - libdrm 2.4.124 linked statically.
 - Host tools mesa_clc, vtn_bindgen2 and panfrost_compile built natively
@@ -31,8 +31,29 @@ PanVK refuses Bifrost (v6/v7) unless
 debug.mesa.pan.i.want.a.broken.vulkan.driver=1 is set, and then reports
 Vulkan 1.0; the device tree therefore advertises no Vulkan feature.
 
-Rebuild after the ROM's vendor libraries change ABI (build-mesa.sh links
-against out/target/product/<device>).
+## Rebuilding
+
+Rebuild after the ROM's vendor libraries change ABI: `build-mesa.sh` links
+against `out/target/product/<device>`. Run on the Linux build host after a ROM
+build has produced the vendor libraries and generated Soong headers.
+
+The recipe uses the existing local workspace paths declared at the top of
+`build-mesa.sh`. The ROM is under `$HOME/infinity`; build output is under
+`$HOME/panfrost-mesa`. The NDK and host-tool workspace must already exist at
+the paths specified in the script. The existing product and ABI overrides
+remain available:
+
+```sh
+PRODUCT=beyond2lte ABIS='arm64 arm' SDK=34 bash build-mesa.sh
+```
+
+The host-tool workspace contains `python-env`, `native-mesa-build` and
+`sources/libdrm`. The existing local paths are unchanged.
+The script still uses platform clang r596125, API 34, the original Mesa/libdrm
+options and the same output layout (`stripped-arm64`, `stripped-arm`). It does
+not install or replace the checked-in vendor binaries automatically.
+
+## Binary provenance
 
 SHA-256:
 

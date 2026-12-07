@@ -15,7 +15,11 @@ cc_prebuilt_library_shared {
     compile_multilib: "64",
     relative_install_path: "panfrost-rusticl",
     srcs: ["lib64/libc++_shared.so"],
-    system_shared_libs: ["libc", "libm", "libdl"],
+    system_shared_libs: [
+        "libc",
+        "libm",
+        "libdl",
+    ],
     stl: "none",
     strip: {
         none: true,
@@ -33,7 +37,11 @@ cc_prebuilt_library_shared {
     shared_libs: [
         "panfrost_rusticl_cxx",
     ],
-    system_shared_libs: ["libc", "libm", "libdl"],
+    system_shared_libs: [
+        "libc",
+        "libm",
+        "libdl",
+    ],
     stl: "none",
     strip: {
         none: true,
@@ -52,7 +60,11 @@ cc_prebuilt_library_shared {
         "panfrost_rusticl_llvm",
         "panfrost_rusticl_cxx",
     ],
-    system_shared_libs: ["libc", "libm", "libdl"],
+    system_shared_libs: [
+        "libc",
+        "libm",
+        "libdl",
+    ],
     stl: "none",
     strip: {
         none: true,
@@ -71,7 +83,11 @@ cc_prebuilt_library_shared {
         "panfrost_rusticl_llvm",
         "panfrost_rusticl_cxx",
     ],
-    system_shared_libs: ["libc", "libm", "libdl"],
+    system_shared_libs: [
+        "libc",
+        "libm",
+        "libdl",
+    ],
     stl: "none",
     strip: {
         none: true,
@@ -86,7 +102,11 @@ cc_prebuilt_library_shared {
     compile_multilib: "64",
     relative_install_path: "panfrost-rusticl",
     srcs: ["lib64/libdrm.so"],
-    system_shared_libs: ["libc", "libm", "libdl"],
+    system_shared_libs: [
+        "libc",
+        "libm",
+        "libdl",
+    ],
     stl: "none",
     strip: {
         none: true,
@@ -101,7 +121,11 @@ cc_prebuilt_library_shared {
     compile_multilib: "64",
     relative_install_path: "panfrost-rusticl",
     srcs: ["lib64/libOpenCL.so"],
-    system_shared_libs: ["libc", "libm", "libdl"],
+    system_shared_libs: [
+        "libc",
+        "libm",
+        "libdl",
+    ],
     stl: "none",
     strip: {
         none: true,
@@ -127,7 +151,11 @@ cc_prebuilt_library_shared {
         "panfrost_rusticl_clang",
         "panfrost_rusticl_spirv",
     ],
-    system_shared_libs: ["libc", "libm", "libdl"],
+    system_shared_libs: [
+        "libc",
+        "libm",
+        "libdl",
+    ],
     stl: "none",
     strip: {
         none: true,

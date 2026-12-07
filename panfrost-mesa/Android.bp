@@ -18,7 +18,16 @@ cc_prebuilt_library_shared {
             srcs: ["lib64/libgallium_dri.so"],
         },
     },
-    shared_libs: ["libcutils", "liblog", "libsync", "libz", "libc++", "libc", "libm", "libdl"],
+    shared_libs: [
+        "libcutils",
+        "liblog",
+        "libsync",
+        "libz",
+        "libc++",
+        "libc",
+        "libm",
+        "libdl",
+    ],
 }
 
 cc_prebuilt_library_shared {
@@ -38,7 +47,22 @@ cc_prebuilt_library_shared {
             srcs: ["lib64/libEGL_mesa.so"],
         },
     },
-    shared_libs: ["libgallium_dri", "libcutils", "libhardware", "liblog", "libnativewindow", "libsync", "android.hardware.graphics.mapper@4.0", "libgralloctypes", "libhidlbase", "libutils", "libc++", "libc", "libm", "libdl"],
+    shared_libs: [
+        "libgallium_dri",
+        "libcutils",
+        "libhardware",
+        "liblog",
+        "libnativewindow",
+        "libsync",
+        "android.hardware.graphics.mapper@4.0",
+        "libgralloctypes",
+        "libhidlbase",
+        "libutils",
+        "libc++",
+        "libc",
+        "libm",
+        "libdl",
+    ],
 }
 
 cc_prebuilt_library_shared {
@@ -58,7 +82,12 @@ cc_prebuilt_library_shared {
             srcs: ["lib64/libGLESv1_CM_mesa.so"],
         },
     },
-    shared_libs: ["libgallium_dri", "libc", "libm", "libdl"],
+    shared_libs: [
+        "libgallium_dri",
+        "libc",
+        "libm",
+        "libdl",
+    ],
 }
 
 cc_prebuilt_library_shared {
@@ -78,7 +107,12 @@ cc_prebuilt_library_shared {
             srcs: ["lib64/libGLESv2_mesa.so"],
         },
     },
-    shared_libs: ["libgallium_dri", "libc", "libm", "libdl"],
+    shared_libs: [
+        "libgallium_dri",
+        "libc",
+        "libm",
+        "libdl",
+    ],
 }
 
 cc_prebuilt_library_shared {
@@ -99,5 +133,20 @@ cc_prebuilt_library_shared {
             srcs: ["lib64/libvulkan_panfrost.so"],
         },
     },
-    shared_libs: ["libcutils", "libhardware", "liblog", "libnativewindow", "libsync", "libz", "android.hardware.graphics.mapper@4.0", "libgralloctypes", "libhidlbase", "libutils", "libc++", "libc", "libm", "libdl"],
+    shared_libs: [
+        "libcutils",
+        "libhardware",
+        "liblog",
+        "libnativewindow",
+        "libsync",
+        "libz",
+        "android.hardware.graphics.mapper@4.0",
+        "libgralloctypes",
+        "libhidlbase",
+        "libutils",
+        "libc++",
+        "libc",
+        "libm",
+        "libdl",
+    ],
 }

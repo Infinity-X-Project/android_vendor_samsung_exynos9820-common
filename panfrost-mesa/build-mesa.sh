@@ -8,25 +8,26 @@
 # clang and linked to the ROM's libc++.so, matching the HIDL/libgralloctypes
 # ABI. C code, bionic and the driver use the NDK r29 toolchain.
 #
-# Reuses the NDK, Python env and native Mesa host tools of the earlier
-# Rusticl attempt; the Mesa source is the ROM's external/mesa3d (unmodified).
+# Reuses an existing Android NDK, Python environment and native Mesa host
+# tools. Mesa is the ROM's external/mesa3d checkout (unmodified).
 set -euo pipefail
 
+# Existing build workspace paths.
 TOP=$HOME/panfrost-mesa
 ROM=$HOME/infinity
 PRODUCT=${PRODUCT:-beyond2lte}
-OLD=$HOME/panfrost-rusticl-provider-build.qjLdUn/work
+HOST_TOOLS=$HOME/panfrost-rusticl-provider-build.qjLdUn/work
 NDK=$HOME/panfrost-rusticl-deps.I5y7uc/dependencies/ndk/android-ndk-r29
 TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
 LIBCXX=$ROM/prebuilts/clang/host/linux-x86/clang-r596125
 MESA=$ROM/external/mesa3d
-DRM=$OLD/sources/libdrm
+DRM=$HOST_TOOLS/sources/libdrm
 OUT=$ROM/out/target/product/$PRODUCT
 GEN=$ROM/out/soong/.intermediates
 API=34
 SDK=${SDK:-34}
 
-export PATH=$OLD/python-env/bin:$OLD/native-mesa-build/src/compiler/clc:$OLD/native-mesa-build/src/panfrost/clc:$OLD/native-mesa-build/src/compiler/spirv:$PATH
+export PATH=$HOST_TOOLS/python-env/bin:$HOST_TOOLS/native-mesa-build/src/compiler/clc:$HOST_TOOLS/native-mesa-build/src/panfrost/clc:$HOST_TOOLS/native-mesa-build/src/compiler/spirv:$PATH
 mkdir -p "$TOP"
 cd "$TOP"
 
@@ -70,7 +71,27 @@ setup_abi() { # abi triple cpu_family cpu libdir libcxx-arch
 	pc nativewindow 0 "$I/frameworks/native/libs/nativewindow/include $I/frameworks/native/libs/nativebase/include $I/frameworks/native/libs/arect/include $I/system/core/libsystem/include" "$L -lnativewindow"
 	local G="$GEN/hardware/interfaces/graphics"
 	local H="$GEN/system/libhidl/transport"
-	pc android.hardware.graphics.mapper 4.0 "$I/system/core/libutils/include $I/system/core/libutils/binder/include $I/system/libbase/include $I/external/fmtlib/include $I/system/libhidl/base/include $I/system/libhidl/transport/include $I/system/libfmq/base $I/system/libhwbinder/include -I$H/manager/1.0/android.hidl.manager@1.0_genc++_headers/gen -I$H/manager/1.1/android.hidl.manager@1.1_genc++_headers/gen -I$H/manager/1.2/android.hidl.manager@1.2_genc++_headers/gen -I$H/base/1.0/android.hidl.base@1.0_genc++_headers/gen $I/frameworks/native/libs/gralloc/types/include -I$G/common/1.0/android.hardware.graphics.common@1.0_genc++_headers/gen -I$G/common/1.1/android.hardware.graphics.common@1.1_genc++_headers/gen -I$G/common/1.2/android.hardware.graphics.common@1.2_genc++_headers/gen -I$G/mapper/4.0/android.hardware.graphics.mapper@4.0_genc++_headers/gen $I/frameworks/native/libs/binder/ndk/include_cpp $I/frameworks/native/libs/binder/ndk/include_ndk $I/frameworks/native/libs/binder/ndk/include_platform -I$GEN/hardware/interfaces/common/aidl/android.hardware.common-V2-ndk-source/gen/include -I$G/common/aidl/android.hardware.graphics.common-V7-ndk-source/gen/include $I/system/core/libsystem/include" "$L -landroid.hardware.graphics.mapper@4.0 -lgralloctypes -lhidlbase -lutils -lbase -lbinder_ndk"
+	local mapper_cflags=(
+		"$I/system/core/libutils/include $I/system/core/libutils/binder/include $I/system/libbase/include"
+		"$I/external/fmtlib/include $I/system/libhidl/base/include $I/system/libhidl/transport/include"
+		"$I/system/libfmq/base $I/system/libhwbinder/include"
+		"-I$H/manager/1.0/android.hidl.manager@1.0_genc++_headers/gen"
+		"-I$H/manager/1.1/android.hidl.manager@1.1_genc++_headers/gen"
+		"-I$H/manager/1.2/android.hidl.manager@1.2_genc++_headers/gen"
+		"-I$H/base/1.0/android.hidl.base@1.0_genc++_headers/gen"
+		"$I/frameworks/native/libs/gralloc/types/include"
+		"-I$G/common/1.0/android.hardware.graphics.common@1.0_genc++_headers/gen"
+		"-I$G/common/1.1/android.hardware.graphics.common@1.1_genc++_headers/gen"
+		"-I$G/common/1.2/android.hardware.graphics.common@1.2_genc++_headers/gen"
+		"-I$G/mapper/4.0/android.hardware.graphics.mapper@4.0_genc++_headers/gen"
+		"$I/frameworks/native/libs/binder/ndk/include_cpp $I/frameworks/native/libs/binder/ndk/include_ndk"
+		"$I/frameworks/native/libs/binder/ndk/include_platform"
+		"-I$GEN/hardware/interfaces/common/aidl/android.hardware.common-V2-ndk-source/gen/include"
+		"-I$G/common/aidl/android.hardware.graphics.common-V7-ndk-source/gen/include"
+		"$I/system/core/libsystem/include"
+	)
+	pc android.hardware.graphics.mapper 4.0 "${mapper_cflags[*]}" \
+		"$L -landroid.hardware.graphics.mapper@4.0 -lgralloctypes -lhidlbase -lutils -lbase -lbinder_ndk"
 	cp "$TOP/prefix-$abi/lib/pkgconfig/libdrm.pc" "$PCDIR/"
 
 	local X=$LIBCXX/android_libc++/platform/$cxx/include/c++/v1
