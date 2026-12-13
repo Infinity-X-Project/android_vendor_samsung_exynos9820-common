@@ -58,21 +58,6 @@ cc_prebuilt_library_shared {
         none: true,
     },
     target: {
-        android_arm: {
-            srcs: [
-                "proprietary/vendor/lib/libsemnativecarrierfeature.so",
-            ],
-            shared_libs: [
-                "libexpat",
-                "libcutils",
-                "libz",
-                "liblog",
-                "libc++",
-                "libc",
-                "libm",
-                "libdl",
-            ],
-        },
         android_arm64: {
             srcs: [
                 "proprietary/vendor/lib64/libsemnativecarrierfeature.so",
@@ -89,7 +74,7 @@ cc_prebuilt_library_shared {
             ],
         },
     },
-    compile_multilib: "both",
+    compile_multilib: "64",
     prefer: true,
     soc_specific: true,
 }
@@ -681,14 +666,14 @@ cc_prebuilt_library_shared {
             shared_libs: [
                 "libbase",
                 "libbinder_ndk",
-                "android.hardware.radio.config-V3-ndk",
-                "android.hardware.radio.data-V3-ndk",
-                "android.hardware.radio.messaging-V3-ndk",
-                "android.hardware.radio.modem-V3-ndk",
-                "android.hardware.radio.network-V3-ndk",
+                "android.hardware.radio.config-V2-ndk",
+                "android.hardware.radio.data-V2-ndk",
+                "android.hardware.radio.messaging-V2-ndk",
+                "android.hardware.radio.modem-V2-ndk",
+                "android.hardware.radio.network-V2-ndk",
                 "android.hardware.radio.sap-V1-ndk",
-                "android.hardware.radio.sim-V3-ndk",
-                "android.hardware.radio.voice-V3-ndk",
+                "android.hardware.radio.sim-V2-ndk",
+                "android.hardware.radio.voice-V2-ndk",
                 "vendor.samsung.hardware.radio.bridge-V1-ndk",
                 "vendor.samsung.hardware.radio.data-V1-ndk",
                 "vendor.samsung.hardware.radio.messaging-V1-ndk",
@@ -724,29 +709,29 @@ cc_prebuilt_library_shared {
                 "proprietary/vendor/lib64/libsec-ril.so",
             ],
             shared_libs: [
-                "liblog",
-                "libcutils",
-                "libril_sem",
-                "libnetutils",
-                "libsqlite",
-                "libhardware_legacy",
                 "libcrypto",
+                "libcutils",
+                "libfloatingfeature",
+                "libhardware_legacy",
+                "libjsoncpp",
+                "liblog",
+                "libnetutils",
+                "libprotobuf-cpp-full-21.7",
                 "librilutils",
+                "libril_sem",
+                "libsecnativefeature",
+                "libsecril_wrapper",
+                "libsemnativecarrierfeature",
+                "libsqlite",
+                "libutils",
                 "libxml2",
                 "libz",
-                "libutils",
-                "libjsoncpp",
-                "libVendorSemTelephonyProps",
                 "libVendorSemDataProps",
-                "libprotobuf-cpp-full-21.7",
+                "libVendorSemTelephonyProps",
                 "libvkmanager_vendor",
-                "libengmode_client",
                 "libbase",
                 "libbinder_ndk",
                 "vendor.samsung.hardware.radio.channel-V1-ndk",
-                "libsecnativefeature",
-                "libfloatingfeature",
-                "libsemnativecarrierfeature",
                 "libc++",
                 "libc",
                 "libm",
@@ -774,6 +759,33 @@ cc_prebuilt_library_shared {
                 "liblog",
                 "libcutils",
                 "libhardware_legacy",
+                "libc++",
+                "libc",
+                "libm",
+                "libdl",
+            ],
+        },
+    },
+    compile_multilib: "64",
+    prefer: true,
+    soc_specific: true,
+}
+
+cc_prebuilt_library_shared {
+    name: "libsecril_wrapper",
+    owner: "samsung",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: [
+                "proprietary/vendor/lib64/libsecril_wrapper.so",
+            ],
+            shared_libs: [
+                "liblog",
+                "libcutils",
+                "libengmode_client",
                 "libc++",
                 "libc",
                 "libm",
@@ -1114,6 +1126,32 @@ cc_prebuilt_library_shared {
 }
 
 cc_prebuilt_library_shared {
+    name: "vendor.samsung.hardware.radio.network-V1-ndk",
+    owner: "samsung",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: [
+                "proprietary/vendor/lib64/vendor.samsung.hardware.radio.network-V1-ndk.so",
+            ],
+            shared_libs: [
+                "libbinder_ndk",
+                "vendor.samsung.hardware.radio-V1-ndk",
+                "libc++",
+                "libc",
+                "libm",
+                "libdl",
+            ],
+        },
+    },
+    compile_multilib: "64",
+    prefer: true,
+    soc_specific: true,
+}
+
+cc_prebuilt_library_shared {
     name: "vendor.samsung.hardware.radio.sim-V1-ndk",
     owner: "samsung",
     strip: {
@@ -1158,18 +1196,18 @@ prebuilt_etc_xml {
 }
 
 prebuilt_etc_xml {
-    name: "vendor.samsung.hardware.radio_manifest_2_202404.xml",
+    name: "vendor.samsung.hardware.radio_manifest_2_34.xml",
     owner: "samsung",
-    src: "proprietary/vendor/etc/vintf/manifest/vendor.samsung.hardware.radio_manifest_2_202404.xml",
+    src: "proprietary/vendor/etc/vintf/manifest/vendor.samsung.hardware.radio_manifest_2_34.xml",
     filename_from_src: true,
     sub_dir: "vintf/manifest",
     soc_specific: true,
 }
 
 prebuilt_etc_xml {
-    name: "vendor.samsung.hardware.sehradio_manifest_2_202404.xml",
+    name: "vendor.samsung.hardware.sehradio_manifest_2_34.xml",
     owner: "samsung",
-    src: "proprietary/vendor/etc/vintf/manifest/vendor.samsung.hardware.sehradio_manifest_2_202404.xml",
+    src: "proprietary/vendor/etc/vintf/manifest/vendor.samsung.hardware.sehradio_manifest_2_34.xml",
     filename_from_src: true,
     sub_dir: "vintf/manifest",
     soc_specific: true,
@@ -1256,6 +1294,7 @@ cc_prebuilt_binary {
                 "libcutils",
                 "liblog",
                 "libril_sem",
+                "libsec-ril",
                 "libc++",
                 "libc",
                 "libm",
