@@ -103,6 +103,7 @@ PRODUCT_PACKAGES += \
     libril_sem \
     libsec-ril \
     libsecril-client \
+    libsecril_wrapper \
     libsensorlistener \
     libskeymaster4device \
     libssl-tm \
@@ -115,11 +116,12 @@ PRODUCT_PACKAGES += \
     vendor.samsung.hardware.radio.channel-V1-ndk \
     vendor.samsung.hardware.radio.data-V1-ndk \
     vendor.samsung.hardware.radio.messaging-V1-ndk \
+    vendor.samsung.hardware.radio.network-V1-ndk \
     vendor.samsung.hardware.radio.sim-V1-ndk \
     manifest_android.hardware.drm-service.widevine.xml \
     vendor.samsung.hardware.radio.exclude.slsi.xml \
-    vendor.samsung.hardware.radio_manifest_2_202404.xml \
-    vendor.samsung.hardware.sehradio_manifest_2_202404.xml \
+    vendor.samsung.hardware.radio_manifest_2_34.xml \
+    vendor.samsung.hardware.sehradio_manifest_2_34.xml \
     cass \
     android.hardware.drm-service.widevine \
     gps \
