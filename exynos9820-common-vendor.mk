@@ -96,7 +96,6 @@ PRODUCT_PACKAGES += \
     libhwjsqz \
     libiwt \
     libkeymaster_helper \
-    liboemcrypto \
     libqfp_sensortest \
     libril_sem \
     libsec-ril \
