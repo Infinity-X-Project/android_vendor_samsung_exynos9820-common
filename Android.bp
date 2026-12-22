@@ -746,7 +746,7 @@ cc_prebuilt_library_shared {
                 "vendor.samsung.hardware.radio.bridge-V1-ndk",
                 "vendor.samsung.hardware.radio.data-V1-ndk",
                 "vendor.samsung.hardware.radio.messaging-V1-ndk",
-                "vendor.samsung.hardware.radio.net-a55-V1-ndk",
+                "vendor.samsung.hardware.radio.network-V1-ndk",
                 "vendor.samsung.hardware.radio.sim-V1-ndk",
                 "libcutils",
                 "libhardware_legacy",
@@ -1209,7 +1209,7 @@ cc_prebuilt_library_shared {
 }
 
 cc_prebuilt_library_shared {
-    name: "vendor.samsung.hardware.radio.net-a55-V1-ndk",
+    name: "vendor.samsung.hardware.radio.network-V1-ndk",
     owner: "samsung",
     strip: {
         none: true,
@@ -1217,7 +1217,7 @@ cc_prebuilt_library_shared {
     target: {
         android_arm64: {
             srcs: [
-                "proprietary/vendor/lib64/vendor.samsung.hardware.radio.net-a55-V1-ndk.so",
+                "proprietary/vendor/lib64/vendor.samsung.hardware.radio.network-V1-ndk.so",
             ],
             shared_libs: [
                 "libbinder_ndk",
