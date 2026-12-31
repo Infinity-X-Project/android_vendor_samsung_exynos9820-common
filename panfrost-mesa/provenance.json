@@ -22,6 +22,11 @@
   "preserved_patches": [
     "Android EGL FP16 and 10-bit configs",
     "safe tiled-to-linear resource conversion and CRC backing ownership",
-    "PanVK job manager: prepare all indirect draws of a batch at once"
+    "PanVK job manager: prepare all indirect draws of a batch at once",
+    "PanVK job manager: share thread and workgroup local storage between batches",
+    "PanVK job manager: overlap vertex/compute jobs with fragment jobs",
+    "PanVK job manager: track barriers of geometry, compute and transfers separately",
+    "Bifrost compiler: fold constants before vectorizing loads",
+    "Bifrost compiler: use BITREV for open-coded bit reversal"
   ]
 }

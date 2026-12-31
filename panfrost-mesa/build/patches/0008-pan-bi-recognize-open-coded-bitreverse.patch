@@ -1,0 +1,32 @@
+pan/bi: Recognize bitfieldReverse() ending with the 16-bit swap
+
+Used by the shadow filtering of 3DMark Wild Life Extreme, 16 times in its
+most expensive shader. Use BITREV.i32 instead of 16 instructions.
+
+--- a/src/panfrost/compiler/bifrost/bifrost_nir_algebraic.py
++++ b/src/panfrost/compiler/bifrost/bifrost_nir_algebraic.py
+@@ -182,6 +182,24 @@
+     (('uror', a, b), ('rrot_or_pan', a, ('u2u8', b), 0), 'is_kraid'),
+ ]
+ 
++# nir_opt_algebraic recognizes some open-coded bitfieldReverse() starting with
++# the 16-bit swap. Handle the ones ending with it, commonly used to generate
++# Hammersley sequences. Masks were already converted to bitfield_select.
++def bitfield_reverse_swap16_last(u, swap16):
++    step1 = ('bitfield_select', 0x55555555, ('ushr', u, 1), ('ishl', u, 1))
++    step2 = ('bitfield_select', 0x33333333, ('ushr', step1, 2), ('ishl', step1, 2))
++    step3 = ('bitfield_select', 0x0f0f0f0f, ('ushr', step2, 4), ('ishl', step2, 4))
++    step4 = ('bitfield_select', 0x00ff00ff, ('ushr', step3, 8), ('ishl', step3, 8))
++
++    return swap16(step4)
++
++algebraic_late += [
++    (bitfield_reverse_swap16_last('x@32', lambda x: ('ior', ('insert_u16', x, 1), ('extract_u16', x, 1))),
++     ('bitfield_reverse', 'x'), '!is_kraid'),
++    (bitfield_reverse_swap16_last('x@32', lambda x: ('ior', ('ishl', x, 16), ('ushr', x, 16))),
++     ('bitfield_reverse', 'x'), '!is_kraid'),
++]
++
+ def unpack_16_2x8_y(x):
+     return ('u2u8', ('extract_u8', x, 1))
+ 

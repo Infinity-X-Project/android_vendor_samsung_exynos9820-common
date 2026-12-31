@@ -50,9 +50,11 @@ unzip -q "$SOURCE_DIR/libdrm.zip" -d "$TOP/sources"
 export MESA="$TOP/sources/mesa-main" DRM="$TOP/sources/libdrm-main"
 test "$(cat "$MESA/VERSION")" = 27.0.0-devel
 grep -q "version : '2.4.134'" "$DRM/meson.build"
-# Check all patches before any source change, then apply only to isolated copy.
-for patch in "$ROOT"/patches/*.patch; do (cd "$MESA"; git apply --check --whitespace=error-all "$patch"); done
-for patch in "$ROOT"/patches/*.patch; do (cd "$MESA"; git apply --whitespace=error-all "$patch"); done
+# Later patches depend on earlier ones: check and apply them in order, only to
+# the isolated copy. The result is verified against patched-source.sha256.
+for patch in "$ROOT"/patches/*.patch; do
+    (cd "$MESA"; git apply --check --whitespace=error-all "$patch"; git apply --whitespace=error-all "$patch")
+done
 (cd "$MESA"; sha256sum -c "$ROOT/patched-source.sha256")
 # The host model uses the helper extracted from the actual patched source.
 mkdir -p "$TOP/tests"

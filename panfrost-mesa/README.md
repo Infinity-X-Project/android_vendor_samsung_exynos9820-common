@@ -7,8 +7,14 @@ checksums; `binaries.sha256` records every installed prebuilt.
 
 The retained patches provide Android FP16/10-bit EGL formats and safe
 streaming tiled-to-linear conversion with CRC/backing ownership preserved.
-A third patch makes PanVK prepare all the indexed and indirect draws of a
-batch with one or two compute jobs instead of stalling the GPU on every draw.
+Patches 0003 to 0006 are for the PanVK job manager backend: prepare all the
+indexed and indirect draws of a batch with one or two compute jobs instead of
+stalling the GPU on every draw, share the local storage between batches so
+large frames fit in the 4 GB GPU address space, and let vertex and compute
+jobs overlap with fragment jobs unless a barrier forbids it. Patches 0007 and
+0008 are for the Bifrost compiler: constant folding before load vectorization
+and BITREV for open-coded bit reversal. Patches are applied in order, 0004 to
+0008 depend on the previous ones.
 The build uses Android API 34, IMapper 4.0, NDK r29 and platform libc++ headers
 with vendor/LLNDK linkage. libdrm is linked statically. The Linaro allocator,
 codec and composer integration remains in its existing repositories.

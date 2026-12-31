@@ -1,0 +1,393 @@
+panvk/jm: Track the barriers of geometry, compute and transfers separately
+
+A barrier between fragment and compute shaders also delayed the geometry of
+the next passes. Keep one dependency per kind of work, and propagate them
+through chains of barriers.
+
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -31,6 +31,54 @@
+ 
+ #include "genxml/gen_macros.h"
+ 
++/* Kinds of work not done by fragment jobs. */
++enum panvk_work {
++   PANVK_WORK_GEOMETRY,
++   PANVK_WORK_COMPUTE,
++   PANVK_WORK_TRANSFER,
++   PANVK_WORK_COUNT,
++};
++
++#define PANVK_WORK_ALL BITFIELD_MASK(PANVK_WORK_COUNT)
++
++/* Fragment jobs always wait for the previous vertex, tiler and compute jobs,
++ * and jobs using the same slot are executed in order. The only dependency that
++ * has to be tracked is the one from the fragment jobs to the other ones.
++ *
++ * For each kind of work, wait[] is a mask of the kinds of work whose fragment
++ * dependencies are inherited, needed for chains of barriers. Bit
++ * PANVK_WORK_COUNT is set to wait for all the previous fragment jobs.
++ */
++struct panvk_barrier_state {
++   uint8_t wait[PANVK_WORK_COUNT];
++};
++
++static inline void
++panvk_barrier_state_init(struct panvk_barrier_state *state)
++{
++   for (unsigned i = 0; i < PANVK_WORK_COUNT; i++)
++      state->wait[i] = BITFIELD_BIT(i);
++}
++
++/* Add barriers executed after the ones already in the state. */
++static inline void
++panvk_barrier_state_append(struct panvk_barrier_state *state,
++                           const struct panvk_barrier_state *next)
++{
++   const struct panvk_barrier_state prev = *state;
++
++   for (unsigned i = 0; i < PANVK_WORK_COUNT; i++) {
++      uint8_t wait = next->wait[i] & BITFIELD_BIT(PANVK_WORK_COUNT);
++
++      for (unsigned j = 0; j < PANVK_WORK_COUNT; j++) {
++         if (next->wait[i] & BITFIELD_BIT(j))
++            wait |= prev.wait[j];
++      }
++
++      state->wait[i] = wait;
++   }
++}
++
+ struct panvk_batch {
+    struct list_head node;
+    struct util_dynarray jobs;
+@@ -79,8 +127,14 @@
+    unsigned poly_heap;
+    bool has_poly_heap;
+ 
+-   /* The vertex, tiler and compute jobs of this batch and of the next ones
+-    * can't start before the end of all the previous fragment jobs. */
++   /* Kind of work done by the vertex, tiler and compute jobs. */
++   uint8_t work_mask;
++
++   /* Barriers recorded before the batch. */
++   struct panvk_barrier_state barrier;
++
++   /* Wait for all the previous fragment jobs, and make the next batches wait
++    * for them. */
+    bool wait_frag;
+ 
+    bool issued;
+@@ -114,9 +168,12 @@
+       bool uses_poly_heap;
+       unsigned poly_heap;
+ 
+-      /* Set by barriers, moved to the next batch. If there's none the next
+-       * command buffer has to wait. */
+-      bool wait_frag;
++      /* Barriers to move to the next batch. If there's none they apply to the
++       * next command buffer. */
++      struct panvk_barrier_state barrier;
++
++      /* Compute dispatches are transfers. */
++      bool meta_compute;
+    } state;
+ };
+ 
+--- a/src/panfrost/vulkan/jm/panvk_queue.h
++++ b/src/panfrost/vulkan/jm/panvk_queue.h
+@@ -33,8 +33,9 @@
+    uint32_t frag_syncs[PANVK_JM_FRAG_SYNC_COUNT];
+    uint64_t frag_seqno;
+ 
+-   /* Fragment job chain the next vertex, tiler and compute jobs wait for. */
+-   uint64_t wait_seqno;
++   /* Fragment job chain the next jobs of each kind of work wait for, see
++    * enum panvk_work. */
++   uint64_t wait_seqno[3];
+ 
+    /* Last fragment job chains using the heaps. */
+    uint64_t tiler_heap_seqno[PANVK_JM_HEAP_COUNT];
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -136,7 +136,11 @@
+       if (util_dynarray_num_elements(&batch->event_ops,
+                                      struct panvk_cmd_event_op) == 0) {
+          /* Content-less batch, let's drop it */
+-         cmdbuf->state.wait_frag |= batch->wait_frag;
++         cmdbuf->state.barrier = batch->barrier;
++         if (batch->wait_frag) {
++            for (unsigned i = 0; i < PANVK_WORK_COUNT; i++)
++               cmdbuf->state.barrier.wait[i] |= BITFIELD_BIT(PANVK_WORK_COUNT);
++         }
+          vk_free(&cmdbuf->vk.pool->alloc, batch);
+       } else {
+          /* Batch has no jobs but is needed for synchronization, let's add a
+@@ -397,8 +401,8 @@
+    cmdbuf->cur_batch->minmax_chunks = UTIL_DYNARRAY_INIT;
+    assert(cmdbuf->cur_batch);
+ 
+-   cmdbuf->cur_batch->wait_frag = cmdbuf->state.wait_frag;
+-   cmdbuf->state.wait_frag = false;
++   cmdbuf->cur_batch->barrier = cmdbuf->state.barrier;
++   panvk_barrier_state_init(&cmdbuf->state.barrier);
+ 
+    return cmdbuf->cur_batch;
+ }
+@@ -462,59 +466,64 @@
+    return vk_command_buffer_end(&cmdbuf->vk);
+ }
+ 
+-static bool
+-panvk_stages_need_frag_wait(VkPipelineStageFlags2 src,
+-                            VkPipelineStageFlags2 dst)
++/* Kinds of work of the stages, with bit PANVK_WORK_COUNT set if it might be
++ * done by fragment jobs. */
++static uint8_t
++panvk_stages_to_work(VkPipelineStageFlags2 stages)
+ {
+-   const VkPipelineStageFlags2 frag_only =
+-      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+-      VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+-      VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
+-      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+-   /* Never executed by a fragment job. Everything else might be, transfers
+-    * for example. */
+-   const VkPipelineStageFlags2 no_frag =
+-      VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT |
++   const VkPipelineStageFlags2 geometry =
+       VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT |
+       VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
+       VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT |
+       VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT |
+       VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+-      VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT |
+-      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+-      VK_PIPELINE_STAGE_2_HOST_BIT;
++      VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT;
++   const VkPipelineStageFlags2 fragment =
++      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
++      VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
++      VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
++      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
++   const VkPipelineStageFlags2 transfer =
++      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT |
++      VK_PIPELINE_STAGE_2_RESOLVE_BIT | VK_PIPELINE_STAGE_2_BLIT_BIT |
++      VK_PIPELINE_STAGE_2_CLEAR_BIT;
++   uint8_t work = 0;
++
++   if (stages & geometry)
++      work |= BITFIELD_BIT(PANVK_WORK_GEOMETRY);
++
++   /* Indirect dispatches are done by the same job chain. */
++   if (stages & (VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
++                 VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT))
++      work |= BITFIELD_BIT(PANVK_WORK_COMPUTE);
++
++   if (stages & fragment)
++      work |= BITFIELD_BIT(PANVK_WORK_COUNT);
++
++   if (stages & transfer)
++      work |= BITFIELD_BIT(PANVK_WORK_TRANSFER) | BITFIELD_BIT(PANVK_WORK_COUNT);
++
++   if (stages & ~(geometry | fragment | transfer |
++                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT))
++      work |= PANVK_WORK_ALL | BITFIELD_BIT(PANVK_WORK_COUNT);
+ 
+-   return (src & ~no_frag) &&
+-          (dst & ~(frag_only | VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT));
++   return work;
+ }
+ 
+-/* Fragment jobs always wait for the previous vertex, tiler and compute jobs,
+- * and jobs of the same type are executed in order. The only dependency that
+- * has to be tracked is the one from the fragment jobs to the other ones. */
+-static bool
+-panvk_barrier_needs_frag_wait(const VkDependencyInfo *info)
++static void
++panvk_barrier_state_add(struct panvk_barrier_state *state,
++                        VkPipelineStageFlags2 src, VkPipelineStageFlags2 dst)
+ {
+-   for (uint32_t i = 0; i < info->memoryBarrierCount; i++) {
+-      if (panvk_stages_need_frag_wait(info->pMemoryBarriers[i].srcStageMask,
+-                                      info->pMemoryBarriers[i].dstStageMask))
+-         return true;
+-   }
+-
+-   for (uint32_t i = 0; i < info->bufferMemoryBarrierCount; i++) {
+-      if (panvk_stages_need_frag_wait(
+-             info->pBufferMemoryBarriers[i].srcStageMask,
+-             info->pBufferMemoryBarriers[i].dstStageMask))
+-         return true;
+-   }
+-
+-   for (uint32_t i = 0; i < info->imageMemoryBarrierCount; i++) {
+-      if (panvk_stages_need_frag_wait(
+-             info->pImageMemoryBarriers[i].srcStageMask,
+-             info->pImageMemoryBarriers[i].dstStageMask))
+-         return true;
++   const uint8_t src_work =
++      src == VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT ? 0 : panvk_stages_to_work(src);
++   const uint8_t dst_work = dst == VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT
++                               ? 0
++                               : panvk_stages_to_work(dst);
++
++   for (unsigned i = 0; i < PANVK_WORK_COUNT; i++) {
++      if (dst_work & BITFIELD_BIT(i))
++         state->wait[i] |= src_work;
+    }
+-
+-   return false;
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -534,7 +543,28 @@
+    if (had_batch)
+       panvk_per_arch(cmd_close_batch)(cmdbuf);
+ 
+-   cmdbuf->state.wait_frag |= panvk_barrier_needs_frag_wait(pDependencyInfo);
++   struct panvk_barrier_state barrier;
++   panvk_barrier_state_init(&barrier);
++
++   for (uint32_t i = 0; i < pDependencyInfo->memoryBarrierCount; i++) {
++      panvk_barrier_state_add(
++         &barrier, pDependencyInfo->pMemoryBarriers[i].srcStageMask,
++         pDependencyInfo->pMemoryBarriers[i].dstStageMask);
++   }
++
++   for (uint32_t i = 0; i < pDependencyInfo->bufferMemoryBarrierCount; i++) {
++      panvk_barrier_state_add(
++         &barrier, pDependencyInfo->pBufferMemoryBarriers[i].srcStageMask,
++         pDependencyInfo->pBufferMemoryBarriers[i].dstStageMask);
++   }
++
++   for (uint32_t i = 0; i < pDependencyInfo->imageMemoryBarrierCount; i++) {
++      panvk_barrier_state_add(
++         &barrier, pDependencyInfo->pImageMemoryBarriers[i].srcStageMask,
++         pDependencyInfo->pImageMemoryBarriers[i].dstStageMask);
++   }
++
++   panvk_barrier_state_append(&cmdbuf->state.barrier, &barrier);
+ 
+    if (had_batch)
+       panvk_per_arch(cmd_open_batch)(cmdbuf);
+@@ -680,6 +710,7 @@
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
+ 
+    vk_command_buffer_begin(&cmdbuf->vk, pBeginInfo);
++   panvk_barrier_state_init(&cmdbuf->state.barrier);
+ 
+    return VK_SUCCESS;
+ }
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+@@ -74,6 +74,10 @@
+    panvk_per_arch(cmd_close_batch)(cmdbuf);
+    struct panvk_batch *batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
+ 
++   batch->work_mask |= BITFIELD_BIT(cmdbuf->state.meta_compute
++                                       ? PANVK_WORK_TRANSFER
++                                       : PANVK_WORK_COMPUTE);
++
+    const struct panvk_shader_desc_info *cs_desc_info =
+       &cmdbuf->state.compute.shader->desc_info;
+    struct panvk_descriptor_state *desc_state =
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1256,6 +1256,8 @@
+ 
+    panvk_per_arch(cmd_select_tile_size)(cmdbuf);
+ 
++   batch->work_mask |= BITFIELD_BIT(PANVK_WORK_GEOMETRY);
++
+    result = panvk_per_arch(cmd_alloc_tls_desc)(cmdbuf, true);
+    if (result != VK_SUCCESS)
+       return result;
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -42,6 +42,26 @@
+    return queue->frag_syncs[seqno % PANVK_JM_FRAG_SYNC_COUNT];
+ }
+ 
++static void
++panvk_queue_apply_barrier(struct panvk_gpu_queue *queue,
++                          const struct panvk_barrier_state *barrier)
++{
++   uint64_t wait_seqno[PANVK_WORK_COUNT];
++
++   for (unsigned i = 0; i < PANVK_WORK_COUNT; i++) {
++      wait_seqno[i] = barrier->wait[i] & BITFIELD_BIT(PANVK_WORK_COUNT)
++                         ? queue->frag_seqno
++                         : 0;
++
++      for (unsigned j = 0; j < PANVK_WORK_COUNT; j++) {
++         if (barrier->wait[i] & BITFIELD_BIT(j))
++            wait_seqno[i] = MAX2(wait_seqno[i], queue->wait_seqno[j]);
++      }
++   }
++
++   memcpy(queue->wait_seqno, wait_seqno, sizeof(wait_seqno));
++}
++
+ /* in_fences must have room for one more fence. */
+ static void
+ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -80,11 +100,19 @@
+     * make sure things are GPU-visible. */
+    pan_kmod_flush_bo_map_syncs(dev->kmod.dev);
+ 
+-   if (batch->wait_frag)
+-      queue->wait_seqno = queue->frag_seqno;
++   panvk_queue_apply_barrier(queue, &batch->barrier);
++
++   if (batch->wait_frag) {
++      for (unsigned i = 0; i < PANVK_WORK_COUNT; i++)
++         queue->wait_seqno[i] = queue->frag_seqno;
++   }
+ 
+    if (batch->vtc_jc.first_job) {
+-      uint64_t seqno = queue->wait_seqno;
++      const uint8_t work_mask = batch->work_mask ? batch->work_mask : PANVK_WORK_ALL;
++      uint64_t seqno = 0;
++
++      u_foreach_bit(i, work_mask)
++         seqno = MAX2(seqno, queue->wait_seqno[i]);
+ 
+       /* The heaps are overwritten from the start, their last users have to be
+        * done. */
+@@ -413,9 +441,8 @@
+          panvk_signal_event_syncobjs(queue, batch);
+       }
+ 
+-      /* Barrier at the end of the command buffer. */
+-      if (cmdbuf->state.wait_frag)
+-         queue->wait_seqno = queue->frag_seqno;
++      /* Barriers at the end of the command buffer. */
++      panvk_queue_apply_barrier(queue, &cmdbuf->state.barrier);
+    }
+ 
+    if (submit->command_buffer_count)
+--- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+@@ -78,6 +78,10 @@
+ meta_compute_start(struct panvk_cmd_buffer *cmdbuf,
+                    struct panvk_cmd_meta_compute_save_ctx *save_ctx)
+ {
++#if PAN_ARCH < 10
++   cmdbuf->state.meta_compute = true;
++#endif
++
+    save_ctx->table0 =
+       cmdbuf->state.compute.desc_state.user_descriptor_tables[0];
+    save_ctx->descriptor_model = cmdbuf->state.compute.desc_state.active_model;
+@@ -112,6 +116,10 @@
+       cs_defer(dev->csf.sb.all_iters_mask, 0));
+ #endif
+ 
++#if PAN_ARCH < 10
++   cmdbuf->state.meta_compute = false;
++#endif
++
+    cmdbuf->state.compute.desc_state.user_descriptor_tables[0] =
+       save_ctx->table0;
+    cmdbuf->state.compute.desc_state.active_model = save_ctx->descriptor_model;
