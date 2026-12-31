@@ -1,0 +1,777 @@
+panvk/jm: Prepare all the indirect draws of a batch at once
+
+vkCmdDrawIndexed() is implemented as an indirect draw on Bifrost: a compute
+job looks for the smallest and biggest index, and a second one patches the
+draw descriptors. Those jobs were emitted for every draw in the vertex/tiler
+chain with prefetching suppressed, so every draw waited for its own helpers
+and nothing overlapped. A single thread also read up to 1024 indices one
+after the other.
+
+Record the draws instead, and prepare all of them when the batch is closed
+with one index search and one patching job, in a chain executed before the
+vertex/tiler one. The index search is spread over more threads.
+
+Mali-G76 MC12 @ 702 MHz, 1000 indexed draws of 512 small triangles:
+414 ms -> 18.5 ms.
+
+--- a/src/panfrost/libpan/draw_helper.cl
++++ b/src/panfrost/libpan/draw_helper.cl
+@@ -457,163 +457,123 @@
+ 
+ /* Argument ordering choosen to avoid any padding */
+ 
+-KERNEL(1)
+-panlib_draw_indirect_helper(
+-   global VkDrawIndirectCommand *cmd,
+-   global struct poly_heap *heap,
+-   global struct mali_attribute_buffer_packed *varying_bufs_descs,
+-   global struct mali_attribute_buffer_packed *attrib_bufs_descs,
+-   global struct libpan_draw_helper_attrib_buf_info *attrib_bufs_infos,
+-   uint32_t attrib_bufs_valid, uint32_t attribs_valid,
+-   global struct mali_attribute_packed *attribs_descs,
+-   global struct libpan_draw_helper_attrib_info *attribs_infos,
+-   global uint32_t *first_vertex_sysval, global uint32_t *first_instance_sysval,
+-   global uint32_t *raw_vertex_offset_sysval, global uint8_t *idvs_job,
+-   global uint8_t *vertex_job, global uint8_t *tiler_job,
+-   uint32_t primitive_vertex_count)
++static void
++panlib_prepare_indirect_draw(global struct panlib_indirect_draw *in,
++                             global struct poly_heap *heap)
+ {
+-   const uint32_t vertex_count = cmd->vertexCount;
+-   const uint32_t instance_count = cmd->instanceCount;
+-   const uint32_t first_vertex = cmd->firstVertex;
+-   const uint32_t first_instance = cmd->firstInstance;
+-
++   const bool indexed = in->index_size != 0;
+    struct panlib_draw_info draw = {
+-      .idvs_job = idvs_job,
+-      .vertex_job = vertex_job,
+-      .tiler_job = tiler_job,
+-
+-      .vertex.base = first_vertex,
+-      .vertex.raw_offset = first_vertex,
+-      .vertex.count = vertex_count,
+-      .instance.base = first_instance,
+-      .instance.count = instance_count,
+-
+-      .varying_bufs.descs = varying_bufs_descs,
+-
+-      .attrib_bufs.descs = attrib_bufs_descs,
+-      .attrib_bufs.infos = attrib_bufs_infos,
+-      .attrib_bufs.valid = attrib_bufs_valid,
+-
+-      .attribs.descs = attribs_descs,
+-      .attribs.infos = attribs_infos,
+-      .attribs.valid = attribs_valid,
+-
+-      .vertex_range = vertex_count,
+-      .padded_vertex_count =
+-         padded_vertex_count(vertex_count, instance_count, idvs_job != NULL),
+-      .primitive_vertex_count = primitive_vertex_count,
++      .idvs_job = in->idvs_job,
++      .vertex_job = in->vertex_job,
++      .tiler_job = in->tiler_job,
+ 
+-      .heap = heap,
+-   };
++      .varying_bufs.descs = in->varying_bufs_descs,
+ 
+-   panlib_patch_draw(&draw);
++      .attrib_bufs.descs = in->attrib_bufs_descs,
++      .attrib_bufs.infos = in->attrib_bufs_infos,
++      .attrib_bufs.valid = in->attrib_bufs_valid,
+ 
+-   *first_vertex_sysval = draw.vertex.base;
+-   *first_instance_sysval = draw.instance.base;
+-   *raw_vertex_offset_sysval = draw.vertex.raw_offset;
+-}
++      .attribs.descs = in->attribs_descs,
++      .attribs.infos = in->attribs_infos,
++      .attribs.valid = in->attribs_valid,
+ 
+-KERNEL(1)
+-panlib_draw_indexed_indirect_helper(
+-   global VkDrawIndexedIndirectCommand *cmd, global uint8_t *index_buffer_ptr,
+-   global struct libpan_draw_helper_index_min_max_result *index_min_max_res,
+-   uint32_t index_size, uint32_t primitive_vertex_count,
+-   uint32_t attrib_bufs_valid, uint32_t attribs_valid,
+-   global struct poly_heap *heap,
+-   global struct mali_attribute_buffer_packed *varying_bufs_descs,
+-   global struct mali_attribute_buffer_packed *attrib_bufs_descs,
+-   global struct libpan_draw_helper_attrib_buf_info *attrib_bufs_infos,
+-   global struct mali_attribute_packed *attribs_descs,
+-   global struct libpan_draw_helper_attrib_info *attribs_infos,
+-   global uint32_t *first_vertex_sysval, global uint32_t *first_instance_sysval,
+-   global uint32_t *raw_vertex_offset_sysval, global uint8_t *idvs_job,
+-   global uint8_t *vertex_job, global uint8_t *tiler_job)
+-{
+-   const uint32_t index_count = cmd->indexCount;
+-   const uint32_t first_index = cmd->firstIndex;
+-   const uint32_t first_instance = cmd->firstInstance;
+-   const uint32_t instance_count = cmd->instanceCount;
+-   const int32_t vertex_offset = cmd->vertexOffset;
+-   const uint32_t min_vertex = index_min_max_res->min;
+-   const uint32_t max_vertex = index_min_max_res->max;
+-   const uint32_t vertex_range = max_vertex - min_vertex + 1;
+-
+-   struct panlib_draw_info draw = {
+-      .idvs_job = idvs_job,
+-      .vertex_job = vertex_job,
+-      .tiler_job = tiler_job,
+-
+-      .index.size = index_size,
+-      .index.offset = first_index,
+-      .vertex.base = vertex_offset,
+-      .vertex.raw_offset = min_vertex + vertex_offset,
+-      .vertex.count = index_count,
+-      .instance.base = first_instance,
+-      .instance.count = instance_count,
+-
+-      .varying_bufs.descs = varying_bufs_descs,
+-
+-      .attrib_bufs.descs = attrib_bufs_descs,
+-      .attrib_bufs.infos = attrib_bufs_infos,
+-      .attrib_bufs.valid = attrib_bufs_valid,
+-
+-      .attribs.descs = attribs_descs,
+-      .attribs.infos = attribs_infos,
+-      .attribs.valid = attribs_valid,
+-
+-      .vertex_range = vertex_range,
+-      .padded_vertex_count =
+-         padded_vertex_count(vertex_range, instance_count, idvs_job != NULL),
+-      .primitive_vertex_count = primitive_vertex_count,
+-      .indices = index_buffer_ptr,
++      .primitive_vertex_count = in->primitive_vertex_count,
+ 
+       .heap = heap,
+    };
+ 
++   if (indexed) {
++      global VkDrawIndexedIndirectCommand *cmd =
++         (global VkDrawIndexedIndirectCommand *)in->cmd;
++      const uint32_t min_vertex = in->index_min_max.min;
++      const uint32_t max_vertex = in->index_min_max.max;
++
++      in->index_min_max.min = UINT32_MAX;
++      in->index_min_max.max = 0;
++
++      draw.index.size = in->index_size;
++      draw.index.offset = cmd->firstIndex;
++      draw.indices = in->index_buffer;
++      draw.vertex.base = cmd->vertexOffset;
++      draw.vertex.raw_offset = min_vertex + cmd->vertexOffset;
++      draw.vertex.count = cmd->indexCount;
++      draw.instance.base = cmd->firstInstance;
++      draw.instance.count = cmd->instanceCount;
++
++      /* No index, or nothing but primitive restarts */
++      draw.vertex_range =
++         max_vertex >= min_vertex ? max_vertex - min_vertex + 1 : 0;
++   } else {
++      global VkDrawIndirectCommand *cmd =
++         (global VkDrawIndirectCommand *)in->cmd;
++
++      draw.vertex.base = cmd->firstVertex;
++      draw.vertex.raw_offset = cmd->firstVertex;
++      draw.vertex.count = cmd->vertexCount;
++      draw.instance.base = cmd->firstInstance;
++      draw.instance.count = cmd->instanceCount;
++      draw.vertex_range = cmd->vertexCount;
++   }
++
++   draw.padded_vertex_count = padded_vertex_count(
++      draw.vertex_range, draw.instance.count, in->idvs_job != NULL);
++
+    panlib_patch_draw(&draw);
+ 
+-   *first_vertex_sysval = draw.vertex.base;
+-   *first_instance_sysval = draw.instance.base;
+-   *raw_vertex_offset_sysval = draw.vertex.raw_offset;
++   *(in->first_vertex_sysval) = draw.vertex.base;
++   *(in->first_instance_sysval) = draw.instance.base;
++   *(in->raw_vertex_offset_sysval) = draw.vertex.raw_offset;
+ }
+ 
+-KERNEL(64)
+-panlib_draw_index_minmax_search_helper(global uint8_t *index_buffer_ptr,
+-                                       global VkDrawIndexedIndirectCommand *cmd,
+-                                       global atomic_uint *min_ptr,
+-                                       global atomic_uint *max_ptr,
+-                                       uint32_t index_bytes_log2__3,
+-                                       uint8_t primitive_restart__2)
++/* Prepare one draw per thread. */
++KERNEL(1)
++panlib_draw_indirect_batch(global uint64_t *draws,
++                           global struct poly_heap *heap)
+ {
+-   /* Max count of values to process per thread */
+-   const uint32_t max_count_per_thread = 1024;
++   panlib_prepare_indirect_draw(
++      (global struct panlib_indirect_draw *)draws[cl_group_id.x], heap);
++}
+ 
+-   const uint32_t index_bit_size = (1 << index_bytes_log2__3) * 8;
++KERNEL(64)
++panlib_draw_index_minmax_batch(global struct panlib_index_minmax_chunk *chunks)
++{
++   global struct panlib_index_minmax_chunk *chunk = &chunks[cl_group_id.x];
++   global struct panlib_indirect_draw *draw = chunk->draw;
++   global VkDrawIndexedIndirectCommand *cmd =
++      (global VkDrawIndexedIndirectCommand *)draw->cmd;
++   global uint8_t *index_buffer = draw->index_buffer;
++   const uint32_t index_size = draw->index_size;
++   const bool primitive_restart = draw->primitive_restart != 0;
+    const uint32_t start = cmd->firstIndex;
+    const uint32_t index_count = cmd->indexCount;
+ 
+-   uint32_t base_idx = cl_global_id.x * max_count_per_thread;
++   /* Spread the indices over all the threads working on this draw. A thread
++    * reads its indices one after the other, so having too many of them is
++    * slow. */
++   const uint32_t count_per_thread =
++      max(DIV_ROUND_UP(index_count, chunk->wg_count * 64),
++          (uint32_t)PANLIB_INDEX_MINMAX_MIN_COUNT_PER_THREAD);
++   const uint64_t base_idx =
++      (uint64_t)(chunk->wg_index * 64 + cl_local_id.x) * count_per_thread;
+ 
+    /* If the thread is out of range, bail out */
+    if (base_idx >= index_count)
+       return;
+ 
+-   /* Compute expected max iteration to do in this thread */
+-   uint32_t count = MIN2(max_count_per_thread, index_count - base_idx);
+-
+-   /* Sanity check so nothing weird will happen */
+-   assert(base_idx + count <= index_count);
+-
+-   uint32_t local_min = ((uint64_t)1 << index_bit_size) - 1;
++   const uint32_t count =
++      min(count_per_thread, index_count - (uint32_t)base_idx);
++   const uint64_t first = (uint64_t)start + base_idx;
++   uint32_t local_min = UINT32_MAX;
+    uint32_t local_max = 0;
+ 
+-   switch (index_bit_size) {
++   switch (index_size) {
+ #define MINMAX_SEARCH_CASE(sz)                                                 \
+-   case sz: {                                                                  \
+-      global uint##sz##_t *indices = (global uint##sz##_t *)index_buffer_ptr;  \
++   case sz / 8: {                                                              \
++      global uint##sz##_t *indices =                                           \
++         (global uint##sz##_t *)index_buffer + first;                          \
+       for (uint32_t i = 0; i < count; i++) {                                   \
+-         uint32_t val = (uint32_t)indices[start + base_idx + i];               \
+-         if (primitive_restart__2 && val == UINT##sz##_MAX)                    \
++         uint32_t val = (uint32_t)indices[i];                                  \
++         if (primitive_restart && val == UINT##sz##_MAX)                       \
+             continue;                                                          \
+          local_min = min(local_min, val);                                      \
+          local_max = max(local_max, val);                                      \
+@@ -625,10 +585,10 @@
+       MINMAX_SEARCH_CASE(8)
+ #undef MINMAX_SEARCH_CASE
+    default:
+-      assert(0 && "Invalid index size");
++      break;
+    }
+ 
+-   atomic_fetch_min(min_ptr, local_min);
+-   atomic_fetch_max(max_ptr, local_max);
++   atomic_fetch_min((global atomic_uint *)&draw->index_min_max.min, local_min);
++   atomic_fetch_max((global atomic_uint *)&draw->index_min_max.max, local_max);
+ }
+ #endif
+--- a/src/panfrost/libpan/draw_helper.h
++++ b/src/panfrost/libpan/draw_helper.h
+@@ -38,4 +38,47 @@
+     /* When the attribute is per instance, the stride otherwise 0 */
+     uint32_t stride;
+ };
++
++/* Description of an indirect draw to prepare, used by
++ * panlib_draw_index_minmax_batch() and panlib_draw_indirect_batch(). */
++struct panlib_indirect_draw {
++   /* VkDrawIndirectCommand or VkDrawIndexedIndirectCommand */
++   DEVICE(uint32_t) cmd;
++   DEVICE(uint8_t) index_buffer;
++   DEVICE(struct mali_attribute_buffer_packed) varying_bufs_descs;
++   DEVICE(struct mali_attribute_buffer_packed) attrib_bufs_descs;
++   DEVICE(struct libpan_draw_helper_attrib_buf_info) attrib_bufs_infos;
++   DEVICE(struct mali_attribute_packed) attribs_descs;
++   DEVICE(struct libpan_draw_helper_attrib_info) attribs_infos;
++   DEVICE(uint32_t) first_vertex_sysval;
++   DEVICE(uint32_t) first_instance_sysval;
++   DEVICE(uint32_t) raw_vertex_offset_sysval;
++   DEVICE(uint8_t) idvs_job;
++   DEVICE(uint8_t) vertex_job;
++   DEVICE(uint8_t) tiler_job;
++   uint32_t attrib_bufs_valid;
++   uint32_t attribs_valid;
++   uint32_t primitive_vertex_count;
++
++   /* 0 if the draw is not indexed */
++   uint32_t index_size;
++   uint32_t primitive_restart;
++
++   /* Initialized by the CPU, and again by panlib_draw_indirect_batch() once
++    * it's consumed so the command buffer can be submitted several times. */
++   struct libpan_draw_helper_index_min_max_result index_min_max;
++   uint32_t pad;
++};
++
++/* One workgroup of an index min/max search. */
++struct panlib_index_minmax_chunk {
++   DEVICE(struct panlib_indirect_draw) draw;
++   uint32_t wg_index;
++   uint32_t wg_count;
++};
++
++/* The workgroup size of the min/max search is 64. */
++#define PANLIB_INDEX_MINMAX_MIN_COUNT_PER_THREAD 32
++#define PANLIB_INDEX_MINMAX_MIN_COUNT_PER_WG                                   \
++   (64 * PANLIB_INDEX_MINMAX_MIN_COUNT_PER_THREAD)
+ #endif
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -35,6 +35,18 @@
+    struct list_head node;
+    struct util_dynarray jobs;
+    struct util_dynarray event_ops;
++
++   /* Jobs preparing the indirect draws of vtc_jc. This is a separate chain,
++    * executed before vtc_jc, so all the draws of the batch are prepared in
++    * parallel by a few jobs instead of stalling every draw. */
++   struct pan_jc indirect_jc;
++   /* Job of indirect_jc resetting the poly heap, 0 if there's none. */
++   unsigned poly_heap_init_job;
++   /* Addresses of the panlib_indirect_draw to prepare (uint64_t) */
++   struct util_dynarray indirect_draws;
++   /* Index min/max searches to do (struct panlib_index_minmax_chunk) */
++   struct util_dynarray minmax_chunks;
++
+    struct pan_jc vtc_jc;
+    struct pan_jc frag_jc;
+    struct {
+@@ -118,6 +130,8 @@
+ 
+ void panvk_per_arch(cmd_close_batch)(struct panvk_cmd_buffer *cmdbuf);
+ 
++void panvk_per_arch(cmd_flush_indirect_draws)(struct panvk_cmd_buffer *cmdbuf);
++
+ VkResult panvk_per_arch(cmd_alloc_fb_desc)(struct panvk_cmd_buffer *cmdbuf);
+ 
+ VkResult panvk_per_arch(cmd_alloc_tls_desc)(struct panvk_cmd_buffer *cmdbuf,
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -103,6 +103,9 @@
+    struct panvk_physical_device *phys_dev =
+       to_panvk_physical_device(dev->vk.physical);
+ 
++   /* Has to be done before the TLS descriptor is emitted. */
++   panvk_per_arch(cmd_flush_indirect_draws)(cmdbuf);
++
+    list_addtail(&batch->node, &cmdbuf->batches);
+ 
+    if (batch->tlsinfo.tls.size) {
+@@ -326,6 +329,8 @@
+                 VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+    cmdbuf->cur_batch->jobs = UTIL_DYNARRAY_INIT;
+    cmdbuf->cur_batch->event_ops = UTIL_DYNARRAY_INIT;
++   cmdbuf->cur_batch->indirect_draws = UTIL_DYNARRAY_INIT;
++   cmdbuf->cur_batch->minmax_chunks = UTIL_DYNARRAY_INIT;
+    assert(cmdbuf->cur_batch);
+    return cmdbuf->cur_batch;
+ }
+@@ -358,8 +363,9 @@
+    }
+ 
+    *job_id =
+-      pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_WRITE_VALUE, false, false,
+-                     0, 0, &job, false);
++      pan_jc_add_job(&batch->indirect_jc, MALI_JOB_TYPE_WRITE_VALUE, false,
++                     false, 0, 0, &job, false);
++   batch->poly_heap_init_job = *job_id;
+    util_dynarray_append(&batch->jobs, job.cpu);
+ 
+    cmdbuf->state.uses_poly_heap = true;
+@@ -410,6 +416,8 @@
+       list_del(&batch->node);
+       util_dynarray_fini(&batch->jobs);
+       util_dynarray_fini(&batch->event_ops);
++      util_dynarray_fini(&batch->indirect_draws);
++      util_dynarray_fini(&batch->minmax_chunks);
+ 
+       vk_free(&cmdbuf->vk.pool->alloc, batch);
+    }
+@@ -432,6 +440,8 @@
+       list_del(&batch->node);
+       util_dynarray_fini(&batch->jobs);
+       util_dynarray_fini(&batch->event_ops);
++      util_dynarray_fini(&batch->indirect_draws);
++      util_dynarray_fini(&batch->minmax_chunks);
+ 
+       vk_free(&cmdbuf->vk.pool->alloc, batch);
+    }
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -43,6 +43,8 @@
+ 
+ struct panvk_draw_data {
+    struct panvk_draw_info info;
++   /* Index count if known at record time, 0 for real indirect draws. */
++   uint32_t direct_index_count;
+    unsigned vertex_range;
+    unsigned padded_vertex_count;
+    struct mali_invocation_packed invocation;
+@@ -1467,11 +1469,70 @@
+    clear_dirty_after_draw(cmdbuf);
+ }
+ 
++/* Emit the jobs preparing all the indirect draws of the current batch. */
++void
++panvk_per_arch(cmd_flush_indirect_draws)(struct panvk_cmd_buffer *cmdbuf)
++{
++   struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
++   struct panvk_batch *batch = cmdbuf->cur_batch;
++   const uint32_t draw_count =
++      util_dynarray_num_elements(&batch->indirect_draws, uint64_t);
++   const uint32_t chunk_count = util_dynarray_num_elements(
++      &batch->minmax_chunks, struct panlib_index_minmax_chunk);
++   /* Stay below the size of a descriptor pool slab */
++   const uint32_t max_chunks_per_job = 2048;
++
++   if (!draw_count)
++      return;
++
++   struct panvk_precomp_ctx ctx = panvk_per_arch(precomp_cs)(cmdbuf);
++   ctx.jc = &batch->indirect_jc;
++
++   /* The searches are independent, but the draws need all of them: chain the
++    * search jobs so we only have to wait for the last one. */
++   unsigned minmax_job = 0;
++   for (uint32_t first = 0; first < chunk_count; first += max_chunks_per_job) {
++      const uint32_t count = MIN2(chunk_count - first, max_chunks_per_job);
++      const size_t size = count * sizeof(struct panlib_index_minmax_chunk);
++      struct pan_ptr chunks = panvk_cmd_alloc_dev_mem(cmdbuf, desc, size, 64);
++      if (!chunks.gpu)
++         return;
++
++      memcpy(chunks.cpu,
++             util_dynarray_element(&batch->minmax_chunks,
++                                   struct panlib_index_minmax_chunk, first),
++             size);
++
++      const struct panlib_draw_index_minmax_batch_args args = {
++         .chunks = chunks.gpu,
++      };
++      panlib_draw_index_minmax_batch_struct(
++         &ctx, panlib_1d_with_jm_deps(count, 0, minmax_job),
++         PANLIB_BARRIER_NONE, args);
++      minmax_job = batch->indirect_jc.job_index;
++   }
++
++   const size_t size = draw_count * sizeof(uint64_t);
++   struct pan_ptr draws = panvk_cmd_alloc_dev_mem(cmdbuf, desc, size, 64);
++   if (!draws.gpu)
++      return;
++
++   memcpy(draws.cpu, util_dynarray_begin(&batch->indirect_draws), size);
++
++   const struct panlib_draw_indirect_batch_args args = {
++      .draws = draws.gpu,
++      .heap = panvk_priv_mem_dev_addr(dev->poly_heap.state),
++   };
++   panlib_draw_indirect_batch_struct(
++      &ctx,
++      panlib_1d_with_jm_deps(draw_count, batch->poly_heap_init_job, minmax_job),
++      PANLIB_BARRIER_NONE, args);
++}
++
+ static void
+ panvk_cmd_draw_indirect(struct panvk_cmd_buffer *cmdbuf,
+                         struct panvk_draw_data *draw)
+ {
+-   struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+    const struct panvk_shader_variant *vs =
+       panvk_hw_vs_variant(cmdbuf->state.gfx.vs.shader);
+    VkResult result;
+@@ -1519,58 +1580,6 @@
+                                      ? util_bitcount(view_mask)
+                                      : cmdbuf->state.gfx.render.layer_count;
+ 
+-   struct panvk_precomp_ctx precomp_ctx = panvk_per_arch(precomp_cs)(cmdbuf);
+-   uint64_t index_min_max_res_ptr = 0;
+-   uint32_t job_before_indirect_helper = copy_desc_job_id;
+-   if (draw->info.index.index_size) {
+-      index_min_max_res_ptr =
+-         panvk_cmd_alloc_dev_mem(
+-            cmdbuf, desc,
+-            sizeof(struct libpan_draw_helper_index_min_max_result), 8)
+-            .gpu;
+-      const struct panlib_draw_index_minmax_search_helper_args args = {
+-         .index_buffer_ptr = draw->info.index.buffer_dev_addr,
+-         .cmd = draw->info.indirect.buffer_dev_addr,
+-         .min_ptr =
+-            index_min_max_res_ptr +
+-            offsetof(struct libpan_draw_helper_index_min_max_result, min),
+-         .max_ptr =
+-            index_min_max_res_ptr +
+-            offsetof(struct libpan_draw_helper_index_min_max_result, max),
+-      };
+-
+-      struct libpan_draw_helper_index_min_max_result val = {
+-         .min = ((uint64_t)1 << (draw->info.index.index_size * 8)) - 1,
+-         .max = 0,
+-      };
+-      uint64_t *raw_val = (uint64_t *)&val;
+-
+-      struct pan_ptr write_job =
+-         pan_pool_alloc_desc(&cmdbuf->desc_pool.base, WRITE_VALUE_JOB);
+-
+-      pan_section_pack(write_job.cpu, WRITE_VALUE_JOB, PAYLOAD, payload) {
+-         payload.type = MALI_WRITE_VALUE_TYPE_IMMEDIATE_64;
+-         payload.address = index_min_max_res_ptr;
+-         payload.immediate_value = *raw_val;
+-      };
+-
+-      unsigned write_job_id =
+-         pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_WRITE_VALUE, false, false,
+-                        0, copy_desc_job_id, &write_job, false);
+-      util_dynarray_append(&batch->jobs, write_job.cpu);
+-
+-      const uint32_t index_count =
+-         draw->info.index.buffer_size / draw->info.index.index_size;
+-      uint32_t wg_count = DIV_ROUND_UP(index_count, 65536);
+-      assert(wg_count <= 65536);
+-
+-      panlib_draw_index_minmax_search_helper_struct(
+-         &precomp_ctx, panlib_1d_with_jm_deps(wg_count, 0, write_job_id),
+-         PANLIB_BARRIER_NONE, args, util_logbase2(draw->info.index.index_size),
+-         draw->info.index.restart_enable);
+-      job_before_indirect_helper = batch->vtc_jc.job_index;
+-   }
+-
+    for (uint32_t i = 0; i < enabled_layer_count; i++) {
+       const uint32_t layer = (view_mask != 0) ? u_bit_scan(&view_mask) : i;
+ 
+@@ -1609,73 +1618,72 @@
+                vs, sysval_offset(graphics, vs.raw_vertex_offset));
+       }
+ 
+-      enum panlib_barrier indirect_barrier =
+-         PANLIB_BARRIER_JM_SUPPRESS_PREFETCH;
+-      struct panlib_precomp_grid indirect_grid = panlib_1d_with_jm_deps(
+-         1, init_heap_job_id, job_before_indirect_helper);
+-
+-      if (draw->info.indirect.buffer_dev_addr != 0 &&
+-          draw->info.index.index_size) {
+-         const struct panlib_draw_indexed_indirect_helper_args args = {
++      struct pan_ptr indirect_draw = panvk_cmd_alloc_dev_mem(
++         cmdbuf, desc, sizeof(struct panlib_indirect_draw), 64);
++      if (!indirect_draw.gpu)
++         return;
++
++      const uint32_t index_size = draw->info.index.index_size;
++
++      *(struct panlib_indirect_draw *)indirect_draw.cpu =
++         (struct panlib_indirect_draw){
+             .cmd = draw->info.indirect.buffer_dev_addr,
+-            .heap = panvk_priv_mem_dev_addr(dev->poly_heap.state),
+-            .index_buffer_ptr = draw->info.index.buffer_dev_addr,
+-            .index_min_max_res = index_min_max_res_ptr,
+-            .index_size = draw->info.index.index_size,
+-            .primitive_vertex_count =
+-               mesa_vertices_per_prim(draw->info.prim),
++            .index_buffer = draw->info.index.buffer_dev_addr,
+             .varying_bufs_descs = draw->varying_bufs,
+             .attrib_bufs_descs = draw->vs.attribute_bufs,
+             .attrib_bufs_infos = draw->indirect_info.attrib_bufs,
+-            .attrib_bufs_valid = attrib_bufs_valid,
+-            .attribs_valid = attribs_valid,
+             .attribs_descs = draw->vs.attributes,
+             .attribs_infos = draw->indirect_info.attribs,
+             .first_vertex_sysval = first_vertex_sysval,
+             .first_instance_sysval = first_instance_sysval,
+             .raw_vertex_offset_sysval = raw_vertex_offset_sysval,
+             .idvs_job = vs->info.vs.idvs ? draw->jobs.idvs.gpu : 0,
+-            .vertex_job = draw->jobs.vertex.gpu,
+-            .tiler_job = draw->jobs.tiler.gpu,
+-         };
+-         panlib_draw_indexed_indirect_helper_struct(&precomp_ctx, indirect_grid,
+-                                                    indirect_barrier, args);
+-      } else if (draw->info.indirect.buffer_dev_addr != 0) {
+-         const struct panlib_draw_indirect_helper_args args = {
+-            .cmd = draw->info.indirect.buffer_dev_addr,
+-            .primitive_vertex_count =
+-               mesa_vertices_per_prim(draw->info.prim),
+-            .heap = panvk_priv_mem_dev_addr(dev->poly_heap.state),
+-            .varying_bufs_descs = draw->varying_bufs,
+-            .attrib_bufs_descs = draw->vs.attribute_bufs,
+-            .attrib_bufs_infos = draw->indirect_info.attrib_bufs,
++            .vertex_job = vs->info.vs.idvs ? 0 : draw->jobs.vertex.gpu,
++            .tiler_job = vs->info.vs.idvs ? 0 : draw->jobs.tiler.gpu,
+             .attrib_bufs_valid = attrib_bufs_valid,
+             .attribs_valid = attribs_valid,
+-            .attribs_descs = draw->vs.attributes,
+-            .attribs_infos = draw->indirect_info.attribs,
+-            .first_vertex_sysval = first_vertex_sysval,
+-            .first_instance_sysval = first_instance_sysval,
+-            .raw_vertex_offset_sysval = raw_vertex_offset_sysval,
+-            .idvs_job = vs->info.vs.idvs ? draw->jobs.idvs.gpu : 0,
+-            .vertex_job = draw->jobs.vertex.gpu,
+-            .tiler_job = draw->jobs.tiler.gpu,
++            .primitive_vertex_count = mesa_vertices_per_prim(draw->info.prim),
++            .index_size = index_size,
++            .primitive_restart = draw->info.index.restart_enable,
++            .index_min_max = {.min = UINT32_MAX, .max = 0},
+          };
+-         panlib_draw_indirect_helper_struct(&precomp_ctx, indirect_grid,
+-                                            indirect_barrier, args);
+-      } else {
+-         assert(false && "Invalid indirect draw");
+-      }
++      util_dynarray_append(&batch->indirect_draws, indirect_draw.gpu);
+ 
+-      /* Grab the index of the indirect helper job */
+-      uint32_t prev_job = batch->vtc_jc.job_index;
++      if (index_size) {
++         const uint32_t max_index_count =
++            draw->info.index.buffer_size / index_size;
++         uint32_t wg_count = 0;
++
++         if (draw->direct_index_count && max_index_count) {
++            wg_count = MIN2(DIV_ROUND_UP(draw->direct_index_count,
++                                         PANLIB_INDEX_MINMAX_MIN_COUNT_PER_WG),
++                            1024);
++         } else {
++            /* We only know the upper bound, don't spawn too many useless
++             * threads if the index buffer is shared by a lot of draws. */
++            wg_count = MIN2(DIV_ROUND_UP(max_index_count,
++                                         PANLIB_INDEX_MINMAX_MIN_COUNT_PER_WG),
++                            16);
++         }
++
++         for (uint32_t wg = 0; wg < wg_count; wg++) {
++            struct panlib_index_minmax_chunk chunk = {
++               .draw = indirect_draw.gpu,
++               .wg_index = wg,
++               .wg_count = wg_count,
++            };
++            util_dynarray_append(&batch->minmax_chunks, chunk);
++         }
++      }
+ 
+       if (vs->info.vs.idvs) {
++         /* The global dependency is used to order the tiler jobs. */
+          pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_INDEXED_VERTEX, false,
+-                        false, 0, prev_job, &draw->jobs.idvs, false);
++                        false, copy_desc_job_id, 0, &draw->jobs.idvs, false);
+       } else {
+          unsigned vjob_id =
+-            pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_VERTEX, false, true, 0,
+-                           prev_job, &draw->jobs.vertex, false);
++            pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_VERTEX, false, false,
++                           0, copy_desc_job_id, &draw->jobs.vertex, false);
+ 
+          if (draw->jobs.tiler.gpu != 0) {
+             pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_TILER, false, false,
+@@ -1694,7 +1702,8 @@
+     * the same time, because of how TLS works on Mali, we should not split too
+     * much as this will cause the TLS budget to go crazy.
+     */
+-   if (batch->vtc_jc.job_index > (5 * 1024)) {
++   if (util_dynarray_num_elements(&batch->indirect_draws, uint64_t) >= 1024 ||
++       batch->vtc_jc.job_index > (5 * 1024)) {
+       panvk_per_arch(cmd_close_batch)(cmdbuf);
+       batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
+       cmdbuf->state.uses_poly_heap = false;
+@@ -1797,6 +1806,7 @@
+          .indirect.stride = 0,
+          .prim = panvk_get_client_prim(cmdbuf),
+       },
++      .direct_index_count = indexCount,
+    };
+ 
+    panvk_cmd_draw_indirect(cmdbuf, &draw);
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_precomp.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_precomp.c
+@@ -85,7 +85,8 @@
+    bool suppress_prefetch =
+       (barrier & PANLIB_BARRIER_JM_SUPPRESS_PREFETCH) != 0;
+ 
+-   pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_COMPUTE, job_barrier,
++   pan_jc_add_job(ctx->jc ? ctx->jc : &batch->vtc_jc, MALI_JOB_TYPE_COMPUTE,
++                  job_barrier,
+                   suppress_prefetch, grid.jm.local_dep, grid.jm.global_dep,
+                   &job, false);
+ }
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -68,6 +68,47 @@
+     * make sure things are GPU-visible. */
+    pan_kmod_flush_bo_map_syncs(dev->kmod.dev);
+ 
++   if (batch->indirect_jc.first_job) {
++      struct drm_panfrost_submit submit = {
++         .bo_handles = (uintptr_t)bos,
++         .bo_handle_count = nr_bos,
++         .in_syncs = (uintptr_t)in_fences,
++         .in_sync_count = nr_in_fences,
++         .out_sync = queue->sync,
++         .jc = batch->indirect_jc.first_job,
++      };
++
++      ret = pan_kmod_ioctl(dev->drm_fd, DRM_IOCTL_PANFROST_SUBMIT, &submit);
++      assert(!ret);
++
++      if (PANVK_DEBUG(TRACE) || PANVK_DEBUG(SYNC)) {
++         ret = pan_kmod_sync_wait(dev->kmod.dev, &submit.out_sync, 1,
++                                  INT64_MAX, 0, NULL);
++         assert(!ret);
++
++         /* If we want to read the descriptors back, we need to invalidate the
++          * whole desc pool, otherwise we might end up with stale data. */
++         panvk_pool_invalidate_maps(&cmdbuf->desc_pool);
++         pan_kmod_flush_bo_map_syncs(dev->kmod.dev);
++      }
++
++      if (PANVK_DEBUG(TRACE)) {
++         pandecode_jc(dev->debug.decode_ctx, batch->indirect_jc.first_job,
++                      phys_dev->kmod.dev->props.gpu_id);
++      }
++
++      if (PANVK_DEBUG(DUMP))
++         pandecode_dump_mappings(dev->debug.decode_ctx);
++
++      if (PANVK_DEBUG(SYNC))
++         pandecode_abort_on_fault(dev->debug.decode_ctx, submit.jc,
++                                  phys_dev->kmod.dev->props.gpu_id);
++
++      /* The vertex/tiler chain has to wait for the draws to be prepared. */
++      in_fences = &queue->sync;
++      nr_in_fences = 1;
++   }
++
+    if (batch->vtc_jc.first_job) {
+       struct drm_panfrost_submit submit = {
+          .bo_handles = (uintptr_t)bos,
+--- a/src/panfrost/vulkan/panvk_cmd_precomp.h
++++ b/src/panfrost/vulkan/panvk_cmd_precomp.h
+@@ -17,9 +17,15 @@
+ #include "panvk_macros.h"
+ 
+ struct panvk_cmd_buffer;
++struct pan_jc;
+ 
+ struct panvk_precomp_ctx {
+    struct panvk_cmd_buffer *cmdbuf;
++
++#if PAN_ARCH < 10
++   /* Job chain of the current batch to add the job to, NULL for vtc_jc. */
++   struct pan_jc *jc;
++#endif
+ };
+ 
+ static inline struct panvk_precomp_ctx

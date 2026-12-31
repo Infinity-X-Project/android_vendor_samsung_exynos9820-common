@@ -7,6 +7,8 @@ checksums; `binaries.sha256` records every installed prebuilt.
 
 The retained patches provide Android FP16/10-bit EGL formats and safe
 streaming tiled-to-linear conversion with CRC/backing ownership preserved.
+A third patch makes PanVK prepare all the indexed and indirect draws of a
+batch with one or two compute jobs instead of stalling the GPU on every draw.
 The build uses Android API 34, IMapper 4.0, NDK r29 and platform libc++ headers
 with vendor/LLNDK linkage. libdrm is linked statically. The Linaro allocator,
 codec and composer integration remains in its existing repositories.

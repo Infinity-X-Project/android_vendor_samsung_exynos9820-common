@@ -3,7 +3,7 @@
 set -euo pipefail
 RECIPE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 export ROM=${ROM:-$(realpath "$RECIPE_DIR/../../../..")}
-export SOURCE_DIR=${SOURCE_DIR:-$HOME/panfrost-mesa27-package.Y3QZYjJV/sources}
+export SOURCE_DIR=${SOURCE_DIR:-$HOME/panfrost-mesa27-package-20261231/sources}
 if [[ ${1:-} == --check ]]; then
     (cd "$RECIPE_DIR/build"; sha256sum --strict -c SHA256SUMS)
     (cd "$SOURCE_DIR"; sha256sum --strict -c "$RECIPE_DIR/build/SOURCE_SHA256SUMS")
